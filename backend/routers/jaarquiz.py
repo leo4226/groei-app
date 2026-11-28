@@ -326,6 +326,37 @@ def _public_config(config: QuizConfig) -> dict:
     return config.model_dump()
 
 
+def compute_group_knowledge(config: QuizConfig, responses: list[dict]) -> list[dict]:
+    """Score each finished ballot against the other voters' average places."""
+    completed = [r for r in responses if r["done"]]
+    errors: dict[str, list[float]] = {r["voter"]: [] for r in completed}
+    for question in config.questions:
+        options = set(config.options_for(question))
+        places: dict[str, list[tuple[str, int]]] = {name: [] for name in options}
+        for response in completed:
+            order = response["answers"].get(question.id)
+            if not isinstance(order, list):
+                continue
+            seen = set()
+            for position, name in enumerate(order, 1):
+                if isinstance(name, str) and name in options and name not in seen:
+                    places[name].append((response["voter"], position))
+                    seen.add(name)
+        for votes in places.values():
+            if len(votes) < 2:
+                continue
+            total = sum(position for _, position in votes)
+            for voter, position in votes:
+                peer_average = (total - position) / (len(votes) - 1)
+                errors[voter].append(abs(position - peer_average))
+
+    scores = [
+        {"name": voter, "off_by": round(sum(gaps) / len(gaps), 2)}
+        for voter, gaps in errors.items() if gaps
+    ]
+    return sorted(scores, key=lambda score: (score["off_by"], score["name"]))
+
+
 # ── admin ─────────────────────────────────────────────────────────────────────
 
 async def _admin_state(db) -> dict:
@@ -348,6 +379,7 @@ async def _admin_state(db) -> dict:
             for r in responses
         ],
         "results": compute_results(quiz["config"], responses),
+        "group_knowledge": compute_group_knowledge(quiz["config"], responses),
     }
 
 
