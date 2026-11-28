@@ -875,6 +875,27 @@ function resultsView(R, questions){
   }
   return out;
 }
+function groupKnowledgeView(scores){
+  const title = el("h2", {}, "Wie kent de groep het best?");
+  if (!scores.length) return el("div", { class: "card" }, title,
+    el("p", {}, "Nog niet genoeg afgeronde stemmen om te vergelijken."));
+
+  const format = new Intl.NumberFormat("nl-NL", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const table = el("table", {},
+    el("thead", {}, el("tr", {}, el("th", {}, "Plek"), el("th", {}, "Naam"),
+      el("th", { class: "r" }, "Gemiddeld aantal plekken ernaast"))));
+  const body = el("tbody", {});
+  let rank = 0;
+  scores.forEach((score, index) => {
+    if (score.off_by !== scores[index - 1]?.off_by) rank = index + 1;
+    body.append(el("tr", {}, el("td", {}, rank), el("td", {}, score.name),
+      el("td", { class: "r" }, format.format(score.off_by))));
+  });
+  table.append(body);
+  return el("div", { class: "card" }, title,
+    el("p", {}, "Hoeveel plekken wijkt jouw stembriefje gemiddeld af van de andere stemmers? Lager is beter."),
+    table);
+}
 function vResults(){
   if (!results) return el("div", { class: "card" }, el("div", { class: "big" }, "🔒"), el("h2", { style: "text-align:center" }, "Nog geheim"));
   return el("div", {}, resultsView(results, quiz.questions));
@@ -1098,7 +1119,9 @@ function vAdmin(){
     const resultDetails = el("details", { class: "card" },
       el("summary", {}, "Toon uitslagen in Beheer"), resultsPanel);
     resultDetails.addEventListener("toggle", () => {
-      resultsPanel.replaceChildren(...(resultDetails.open ? resultsView(admin.results, admin.config.questions) : []));
+      const sections = resultDetails.open ? resultsView(admin.results, admin.config.questions) : [];
+      if (resultDetails.open && admin.group_knowledge) sections.push(groupKnowledgeView(admin.group_knowledge));
+      resultsPanel.replaceChildren(...sections);
     });
     out.push(resultDetails);
   }
