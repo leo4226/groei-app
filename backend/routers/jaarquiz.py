@@ -548,6 +548,28 @@ async def _host_quiz(db, token: Optional[str]) -> dict:
     return _quiz_from_row(rows[0])
 
 
+async def _sync_ballots(db, quiz_id: int, old: QuizConfig, new: QuizConfig) -> None:
+    """Fit stored ballots to an edited config.
+
+    An answer survives only if its question kept the same id, text and list
+    to rank; answers to changed or removed questions are dropped, so an id
+    the page reuses later starts empty instead of inheriting old votes. A
+    ballot stays done only while it answers every question of the new config."""
+    def signature(config: QuizConfig, q: Question) -> tuple:
+        return (q.text, tuple(sorted(config.options_for(q))))
+
+    before = {q.id: signature(old, q) for q in old.questions}
+    unchanged = {q.id for q in new.questions if before.get(q.id) == signature(new, q)}
+    for r in await _responses(db, quiz_id):
+        answers = {qid: order for qid, order in r["answers"].items() if qid in unchanged}
+        done = r["done"] and all(q.id in answers for q in new.questions)
+        if answers != r["answers"] or done != r["done"]:
+            await db.execute(
+                "UPDATE jaarquiz_responses SET answers = ?, done = ? WHERE quiz_id = ? AND voter = ?",
+                (json.dumps(answers, ensure_ascii=False), done, quiz_id, r["voter"]),
+            )
+
+
 async def _touch(db, quiz_id: int, **columns) -> None:
     """Write host changes and push the expiry out: a quiz in use stays."""
     columns["updated_at"] = _now()
@@ -599,6 +621,7 @@ async def host_put(body: HostUpdate, x_host_token: Optional[str] = Header(defaul
         if quiz["closed"]:
             raise HTTPException(status.HTTP_409_CONFLICT, "quiz_closed")
         changes["config"] = _hosted_size_check(body.config)
+        await _sync_ballots(db, quiz["id"], quiz["config"], body.config)
     if body.join_code == "new":
         changes["join_code"] = secrets.token_urlsafe(9)
         changes["live_state"] = "{}"
