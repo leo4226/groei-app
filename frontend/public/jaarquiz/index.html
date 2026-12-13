@@ -1121,18 +1121,30 @@ function vAdmin(){
   if (admin?.exists) ta.value = JSON.stringify(admin.config, null, 2);
   const importBtn = el("button", { class: "btn", onclick: () => {
     let cfg; try{ cfg = JSON.parse(ta.value); }catch(e){ errorMsg = "Dat is geen geldige JSON."; return render(); }
+    // Answers are stored per question id: a pasted config that drops or
+    // renames ids silently stops counting the answers given to them.
+    const ids = new Set((cfg.questions || []).map(q => q.id));
+    const lost = admin?.exists ? admin.config.questions.filter(q => !ids.has(q.id)) : [];
+    if (admin?.responses?.length && lost.length && !confirm(
+      `${lost.length} ${lost.length === 1 ? "vraag verdwijnt" : "vragen verdwijnen"} of ${lost.length === 1 ? "krijgt" : "krijgen"} een nieuwe id. De antwoorden daarop tellen dan niet meer mee. Toch opslaan?`)) return;
     saveAdmin(cfg, !!admin?.revealed);
   } }, admin?.exists ? "Configuratie opslaan" : "Quiz aanmaken");
 
   if (admin?.exists){
     const link = inviteLink(admin.join_code);
     const rev = el("input", { type: "checkbox" }); rev.checked = admin.revealed;
-    rev.addEventListener("change", () => saveAdmin(admin.config, rev.checked));
+    rev.addEventListener("change", () => {
+      if (rev.checked && !confirm("Uitslag zichtbaar maken? Iedereen met de link kan hem dan zien, en niemand kan nog antwoorden aanpassen.")){ rev.checked = false; return; }
+      saveAdmin(admin.config, rev.checked);
+    });
     out.push(el("div", { class: "card" }, el("h2", {}, "Uitnodigingslink"),
       el("code", { class: "link" }, link),
       el("div", { class: "row" },
         el("button", { class: "btn small", onclick: async () => { try{ await navigator.clipboard.writeText(link); toast("Link gekopieerd"); }catch(e){ toast("Kopiëren lukte niet"); } } }, "Kopieer link"),
-        el("button", { class: "btn small ghost", onclick: () => saveAdmin(admin.config, admin.revealed, "new") }, "Nieuwe link (oude vervalt)")),
+        el("button", { class: "btn small ghost", onclick: () => {
+          if (confirm("Nieuwe uitnodigingslink maken? De oude link werkt dan niet meer en een lopende presentatie stopt."))
+            saveAdmin(admin.config, admin.revealed, "new");
+        } }, "Nieuwe link (oude vervalt)")),
 
       el("label", { class: "toggle" }, rev, "Uitslag zichtbaar voor iedereen")));
 
@@ -1141,6 +1153,7 @@ function vAdmin(){
       el("td", {}, r.voter),
       el("td", { class: "r " + (r.done ? "ok" : "") }, r.done ? "klaar ✓" : `${r.answered}/${admin.config.questions.length}${r.answered === admin.config.questions.length ? " · nog niet ingestuurd" : ""}`),
       el("td", { class: "r" }, el("button", { class: "btn small ghost", onclick: async () => {
+        if (!confirm(`${r.voter} vrijgeven? Alle antwoorden van ${r.voter} worden gewist en de naam kan opnieuw gekozen worden. Dit kan niet ongedaan worden gemaakt.`)) return;
         try{ admin = await api("DELETE", "/admin/responses/" + encodeURIComponent(r.voter), undefined, adminHeaders()); toast(r.voter + " vrijgegeven"); }catch(e){ errorMsg = e.message; }
         render();
       } }, "Vrijgeven")))));
@@ -1400,7 +1413,7 @@ function vHost(){
     t.append(el("tr", {}, el("td", {}, av(name), " ", name),
       el("td", { class: "r " + (r?.done ? "ok" : "") }, !r ? "nog niet" : r.done ? "klaar ✓" : `${r.answered}/${total}`),
       el("td", { class: "r" }, r && !st.closed ? el("button", { class: "btn small ghost", onclick: () => {
-        if (confirm(`${name} vrijgeven? Diens antwoorden worden gewist en de naam kan opnieuw gekozen worden.`))
+        if (confirm(`${name} vrijgeven? Alle antwoorden van ${name} worden gewist en de naam kan opnieuw gekozen worden. Dit kan niet ongedaan worden gemaakt.`))
           hostCall("DELETE", "/responses/" + encodeURIComponent(name), undefined, name + " vrijgegeven");
       } }, "Vrijgeven") : null)));
   });
