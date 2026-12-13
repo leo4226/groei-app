@@ -430,3 +430,33 @@ async def test_hosting_is_rate_limited_and_size_capped(client, db):
     for _ in range(4):
         await _host(client)
     assert (await client.post("/api/jaarquiz/new", json={"config": HOSTED})).status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_editing_questions_keeps_only_answers_to_unchanged_questions(client, db):
+    two = {**HOSTED, "questions": [{"id": "q1", "text": "Wie is het grappigst?"},
+                                   {"id": "q2", "text": "Wie is het slimst?"}]}
+    code, host = await _host(client, two)
+    ann = await _join(client, code, "Ann")
+    order = ["Bob", "Ann", "Cas"]
+    await client.put(f"/api/jaarquiz/{code}/me", headers=ann,
+                     json={"answers": {"q1": order, "q2": order}, "done": True})
+
+    # q2's text changes and q3 is added: q2's answer goes, the ballot is open again.
+    edited = {**HOSTED, "questions": [{"id": "q1", "text": "Wie is het grappigst?"},
+                                      {"id": "q2", "text": "Wie kookt het best?"},
+                                      {"id": "q3", "text": "Wie is het sportiefst?"}]}
+    state = (await client.put("/api/jaarquiz/host", headers=host, json={"config": edited})).json()
+    assert state["responses"][0]["done"] is False and state["responses"][0]["answered"] == 1
+    me = (await client.get(f"/api/jaarquiz/{code}/me", headers=ann)).json()
+    assert me["answers"] == {"q1": order} and me["done"] is False
+
+    # Putting the old text back under q2 doesn't bring the dropped votes back.
+    await client.put("/api/jaarquiz/host", headers=host, json={"config": two})
+    me = (await client.get(f"/api/jaarquiz/{code}/me", headers=ann)).json()
+    assert me["answers"] == {"q1": order}
+
+    # Changing the names to rank also drops answers that ranked the old list.
+    fewer = {**two, "people": [{"name": n} for n in ["Ann", "Bob"]]}
+    await client.put("/api/jaarquiz/host", headers=host, json={"config": fewer})
+    assert (await client.get(f"/api/jaarquiz/{code}/me", headers=ann)).json()["answers"] == {}
