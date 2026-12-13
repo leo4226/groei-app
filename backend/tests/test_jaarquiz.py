@@ -433,6 +433,16 @@ async def test_hosting_is_rate_limited_and_size_capped(client, db):
 
 
 @pytest.mark.asyncio
+async def test_hosted_quizzes_always_rank_their_people(client, db):
+    custom = {**HOSTED, "questions": [{"id": "q1", "text": "Beste film?", "options": ["A", "B"]}]}
+    r = await client.post("/api/jaarquiz/new", json={"config": custom})
+    assert r.status_code == 422 and r.json()["detail"] == "people_only"
+    code, host = await _host(client)
+    r = await client.put("/api/jaarquiz/host", headers=host, json={"config": custom})
+    assert r.status_code == 422 and r.json()["detail"] == "people_only"
+
+
+@pytest.mark.asyncio
 async def test_editing_questions_keeps_only_answers_to_unchanged_questions(client, db):
     two = {**HOSTED, "questions": [{"id": "q1", "text": "Wie is het grappigst?"},
                                    {"id": "q2", "text": "Wie is het slimst?"}]}

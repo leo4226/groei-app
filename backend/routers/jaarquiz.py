@@ -530,6 +530,10 @@ class HostUpdate(BaseModel):
 
 
 def _hosted_size_check(config: QuizConfig) -> str:
+    # A hosted quiz always ranks its own people, as Leon's does: no custom
+    # option lists (those stay an admin-only JSON feature).
+    if any(q.options for q in config.questions):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "people_only")
     raw = json.dumps(config.model_dump(), ensure_ascii=False)
     if len(raw.encode("utf-8")) > MAX_HOSTED_CONFIG_BYTES:
         raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "config_too_large")

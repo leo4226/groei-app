@@ -1256,12 +1256,59 @@ function checkConfig(cfg){
 }
 /* The create/edit form. Simple questions are edited as text; a config with
    features the text can't hold (own option lists, subtitles) only as JSON. */
+// Inspiration for hosts out of ideas, in the style of the original quiz:
+// every question ranks all the people, "vraag | boven | onder".
+const QUESTION_BANK = [
+  "Wie is het raarst? | raarst | normaalst",
+  "Wie heeft als eerste een midlife crisis? | als eerste | als laatste",
+  "Wie overleeft het langst in de wildernis? | het langst | het kortst",
+  "Wie wordt als eerste beroemd? | als eerste | als laatste",
+  "Wie komt het vaakst te laat? | altijd te laat | altijd op tijd",
+  "Wie is het grappigst? | grappigst | minst grappig",
+  "Wie wint een quiz over roddels? | wint | verliest",
+  "Wie gaat als eerste trouwen? | als eerste | als laatste",
+  "Wie zou het langst overleven in een zombie-apocalyps? | het langst | het kortst",
+  "Wie is het meest dramatisch? | meest dramatisch | minst dramatisch",
+  "Wie heeft de slechtste muzieksmaak? | slechtst | best",
+  "Wie belandt als eerste op de eerste hulp na een feestje? | als eerste | als laatste",
+  "Wie kan het best een geheim bewaren? | best | slechtst",
+  "Wie heeft de meeste ongelezen appjes? | meeste | minste",
+  "Wie wordt als eerste miljonair? | als eerste | als laatste",
+  "Wie zou het snelst verdwalen in een IKEA? | snelst | nooit",
+  "Wie praat het meest over zichzelf? | meest | minst",
+  "Wie is de beste reisgenoot? | beste | slechtste",
+  "Wie heeft het meest bizarre verleden? | meest bizar | meest saai",
+  "Wie wordt het oudst? | oudst | jongst",
+  "Wie zou het eerst een tatoeage laten zetten waar ie spijt van krijgt? | als eerste | nooit",
+  "Wie is het competitiefst bij een spelletjesavond? | competitiefst | relaxtst",
+  "Wie kookt het lekkerst? | lekkerst | minst lekker",
+  "Wie gaat het vaakst als laatste naar huis van een feest? | laatste | eerste",
+  "Wie belt het langst met zijn of haar moeder? | langst | kortst",
+  "Wie zou meedoen aan een realityshow? | meteen | nooit",
+  "Wie heeft de meeste schoenen? | meeste | minste",
+  "Wie stuurt de beste memes? | beste | slechtste",
+  "Wie is het slechtst in liegen? | slechtst | best",
+  "Wie emigreert als eerste naar een tropisch eiland? | als eerste | nooit",
+  "Wie heeft het grootste hart? | grootste | kleinste",
+  "Wie is de grootste chaoot? | grootste chaoot | meest georganiseerd",
+  "Wie raakt het vaakst zijn of haar sleutels kwijt? | vaakst | nooit",
+  "Wie zou het eerst een eigen podcast beginnen? | als eerste | nooit",
+  "Wie is het meest koppig? | koppigst | meegaandst",
+  "Wie wordt later de leukste opa of oma? | leukst | minst leuk",
+];
+function inspiration(existing, n = 8){
+  const have = new Set(parseQuestions(existing).map(q => q.text.toLowerCase()));
+  const pool = QUESTION_BANK.filter(line => !have.has(line.split("|")[0].trim().toLowerCase()));
+  for (let i = pool.length - 1; i > 0; i--){ const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+  return pool.slice(0, n);
+}
+
 function quizForm(config, label, onSubmit){
   const advanced = config && config.questions.some(q => q.options || q.sub);
   const title = el("input", { type: "text", maxlength: 80, value: config?.title || "", placeholder: "Bijv. Vriendinnenquiz 2026" });
   const people = el("textarea", { class: "plain", placeholder: "Anna\nBram\nCees\n…" });
   people.value = (config?.people || []).map(p => p.name).join("\n");
-  const questions = el("textarea", { class: "plain", placeholder: "Wie is het grappigst?\nWie komt altijd te laat? | altijd te laat | altijd op tijd\n…" });
+  const questions = el("textarea", { class: "plain", placeholder: QUESTION_BANK.slice(0, 3).join("\n") + "\n…" });
   questions.value = config ? questionsToText(config.questions) : "";
   const json = el("textarea", { placeholder: '{"title": "…", "people": [{"name": "…"}], "questions": [{"id": "q1", "text": "…"}]}' });
   if (advanced) json.value = JSON.stringify(config, null, 2);
@@ -1289,18 +1336,26 @@ function quizForm(config, label, onSubmit){
     if (problem) return;
     submit.disabled = true;
     try{ await onSubmit(cfg); }
-    catch(e){ error.textContent = e.status === 422 ? "Dat klopt niet helemaal: controleer de namen en vragen." : e.message; error.hidden = false; }
+    catch(e){ error.textContent = e.code === "people_only" ? "In een eigen quiz zet iedereen steeds de namen op volgorde; eigen antwoordlijsten kunnen niet." : e.status === 422 ? "Dat klopt niet helemaal: controleer de namen en vragen." : e.message; error.hidden = false; }
     finally{ submit.disabled = false; }
   } }, label);
   const simple = advanced ? [el("p", {}, "Deze quiz heeft extra opties en is alleen als JSON aan te passen.")] : [
     el("label", { class: "field" }, "Naam van de quiz", title),
     el("label", { class: "field" }, "Wie doen er mee? Eén naam per regel", people),
     el("label", { class: "field" }, "Vragen, één per regel", questions),
-    el("p", { class: "hint" }, "Iedereen zet bij elke vraag alle namen op volgorde. Labels voor boven en onder mogen na een |."),
+    el("p", { class: "hint" }, "Iedereen zet bij elke vraag álle namen op volgorde, van meest naar minst. Wil je eigen woorden boven en onder de lijst? Zet ze erachter met een |, zoals: Wie is het raarst? | raarst | normaalst"),
+    el("button", { class: "btn ghost", type: "button", onclick: () => {
+      const extra = inspiration(questions.value);
+      if (!extra.length) return;
+      const now = questions.value.replace(/\s+$/, "");
+      questions.value = (now ? now + "\n" : "") + extra.join("\n");
+      update();
+    } }, "✨ Geef me inspiratie"),
     count,
   ];
+  // Custom answer lists (not the people) stay an admin-only JSON feature.
   return el("div", { class: "form" }, ...simple,
-    el("details", { open: advanced }, el("summary", {}, "Of plak een JSON-configuratie"), json),
+    ADMIN || advanced ? el("details", { open: advanced }, el("summary", {}, "Of plak een JSON-configuratie"), json) : null,
     error, submit);
 }
 
