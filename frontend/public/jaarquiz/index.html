@@ -1123,7 +1123,9 @@ function vAdmin(){
     let cfg; try{ cfg = JSON.parse(ta.value); }catch(e){ errorMsg = "Dat is geen geldige JSON."; return render(); }
     // Answers are stored per question id: a pasted config that drops or
     // renames ids silently stops counting the answers given to them.
-    const ids = new Set((cfg.questions || []).map(q => q.id));
+    // Only read well-formed questions here; anything else goes to the server,
+    // whose 422 shows the usual configuration error.
+    const ids = new Set((Array.isArray(cfg?.questions) ? cfg.questions : []).map(q => q?.id));
     const lost = admin?.exists ? admin.config.questions.filter(q => !ids.has(q.id)) : [];
     if (admin?.responses?.length && lost.length && !confirm(
       `${lost.length} ${lost.length === 1 ? "vraag verdwijnt" : "vragen verdwijnen"} of ${lost.length === 1 ? "krijgt" : "krijgen"} een nieuwe id. De antwoorden daarop tellen dan niet meer mee. Toch opslaan?`)) return;
