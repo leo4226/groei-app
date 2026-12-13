@@ -184,7 +184,9 @@ describe('PlantQuickSheet capability gating', () => {
     mocks.undoCare.mockReset()
     mocks.plantGet.mockReset()
     mocks.plantGet.mockResolvedValue({
-      care_schedules: [{ care_type: 'water', next_due: '2026-12-01' }],
+      // Due a month from now, relative to today: a fixed date turns overdue
+      // once it passes, and the overdue badge ("12d") changes the chip's text.
+      care_schedules: [{ care_type: 'water', next_due: new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10) }],
     })
     mocks.markCareDone.mockResolvedValue({
       care_log_id: 42,

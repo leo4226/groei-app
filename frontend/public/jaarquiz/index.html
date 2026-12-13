@@ -12,6 +12,9 @@
   the admin's login token in localStorage).
   Backend: backend/routers/jaarquiz.py. Names, photos and questions come from
   the database (the repo is public), loaded by the admin at #beheer.
+  Anyone can host their own quiz: #nieuw creates one and leads to the host
+  page #host/<secret>, which manages and presents it but never shows results
+  before the presentation starts.
   Participants: /jaarquiz#<invite code>. Dutch only: it is a private party game.
 -->
 <style>
@@ -122,6 +125,29 @@
   .ends .bottom{color:var(--accent2);font-weight:700}
   .qnum .drag{float:right;color:var(--muted);text-transform:none;letter-spacing:0;font-weight:500}
   #confetti{position:fixed;inset:0;pointer-events:none;z-index:70}
+  .form .field{display:block;font-size:14px;font-weight:600;margin-bottom:12px}
+  .form .field input,.form .field textarea{margin-top:6px;font-weight:400}
+  .form input[type=text],textarea.plain{font-size:16px} /* 16px: iOS doesn't zoom in */
+  textarea.plain{font-family:inherit;min-height:150px;line-height:1.45}
+  .form details{margin:4px 0 12px}
+  .form summary,details.card summary{cursor:pointer;color:var(--muted);font-size:14px}
+  details.card summary{color:var(--text);font-weight:700;font-size:16px}
+  details.card[open] summary{margin-bottom:12px}
+  .form details textarea{margin-top:8px}
+  a.btn{display:block;text-align:center;text-decoration:none;box-sizing:border-box}
+  a.pick{text-decoration:none}
+  .stack{display:flex;flex-direction:column;gap:8px}
+  .spread{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .spread h2{margin:0}
+  .card table{margin-top:10px}
+  td .av{width:26px;height:26px;font-size:12px;vertical-align:middle}
+  .person{display:flex;align-items:center;gap:10px}
+  .person .nm{flex:1;font-weight:600}
+  label.btn{display:inline-block}
+  .btn.danger{color:var(--accent2);border-color:var(--accent2)}
+  .visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  .err[hidden]{display:none}
+  @media(max-width:520px){ body.present .show .bar{font-size:13px} body.present .show .bar button{padding:8px 12px} }
 
   /* Presentation mode (#presenteer): Leon's laptop or a TV on quiz night. */
   body.present{background:radial-gradient(1200px 700px at 50% -10%,#3a2a6a 0%,var(--bg) 60%);overflow:hidden}
@@ -265,6 +291,9 @@ const ERRORS = {
   quiz_closed: "De uitslag is al bekend, dus je kunt niets meer aanpassen.",
   not_revealed: "De uitslag is nog geheim.",
   config_too_large: "De configuratie is te groot (te veel of te grote foto's).",
+  quiz_open: "Sluit eerst het stemmen.",
+  too_many_quizzes: "Er draaien nu te veel quizzen. Probeer het later nog eens.",
+  host_token_required: "Deze beheerlink is niet compleet.",
 };
 
 /* ---------- helpers ---------- */
@@ -293,7 +322,8 @@ async function api(method, path, body, headers){
   let data = null; try{ data = await res.json(); }catch(e){}
   if (!res.ok){
     const code = data && typeof data.detail === "string" ? data.detail : "";
-    const err = new Error(ERRORS[code] || (res.status === 401 || res.status === 403 ? "Geen toegang." : "Er ging iets mis (" + res.status + "). Probeer het zo nog eens."));
+    const err = new Error(ERRORS[code] || (res.status === 429 ? "Even rustig aan: probeer het over een tijdje nog eens."
+      : res.status === 401 || res.status === 403 ? "Geen toegang." : "Er ging iets mis (" + res.status + "). Probeer het zo nog eens."));
     err.status = res.status; err.code = code; throw err;
   }
   return data;
@@ -378,8 +408,11 @@ function drumroll(seconds = 1.6){
 const hash = decodeURIComponent(location.hash.replace(/^#/, ""));
 const PRESENT = hash === "presenteer";
 const ADMIN = hash === "beheer" || PRESENT;
+const HOST = hash.startsWith("host/") ? hash.slice(5) : "";
+const CREATE = hash === "nieuw";
+const MANAGE = ADMIN || !!HOST;   // admin or host: manages and presents a quiz
 const LIVE = hash.startsWith("live/");
-const CODE = ADMIN ? "" : LIVE ? hash.slice(5) : hash;
+const CODE = MANAGE || CREATE ? "" : LIVE ? hash.slice(5) : hash;
 const inviteLink = code => location.origin + "/jaarquiz#" + encodeURIComponent(code);
 const KEY = "jaarquiz:" + CODE;
 const visitorId = Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2,"0")).join("");
@@ -575,10 +608,10 @@ const musicDock = el("div", { class: "music-dock", hidden: true });
 document.body.append(musicDock);
 let fadeEnd = 0, faded = false, fadeTimer = 0;
 function syncMusic(){
-  const playing = ADMIN ? view === "present" && hostMusic : listenerMusic && !!liveSlide?.music;
+  const playing = MANAGE ? view === "present" && hostMusic : listenerMusic && !!liveSlide?.music;
   clearTimeout(fadeTimer);
-  const remaining = (ADMIN ? fadeEnd : liveSlide?.fadeEnd || 0) - Date.now();
-  if (!playing && remaining > 0 && musicDock.firstChild && (!ADMIN || view === "present") && (ADMIN || listenerMusic)){
+  const remaining = (MANAGE ? fadeEnd : liveSlide?.fadeEnd || 0) - Date.now();
+  if (!playing && remaining > 0 && musicDock.firstChild && (!MANAGE || view === "present") && (MANAGE || listenerMusic)){
     musicDock.firstChild.contentWindow?.postMessage(JSON.stringify({event:"command",func:"setVolume",args:[Math.round(Math.min(1,remaining/4500)*100)]}), "https://www.youtube-nocookie.com");
     fadeTimer = setTimeout(syncMusic, 100);
     return;
@@ -616,7 +649,7 @@ function cleanOrder(order, opts){
 /* ---------- render ---------- */
 function renderNav(){
   navEl.replaceChildren();
-  if (ADMIN || LIVE || !quiz || !session) return;
+  if (MANAGE || CREATE || LIVE || !quiz || !session) return;
   const tabs = [["fill", "Invullen"]];
   if (quiz.revealed) tabs.push(["results", "Uitslag"]);
   if (tabs.length < 2) return;
@@ -627,7 +660,7 @@ function renderNav(){
 }
 function render(){
   syncMusic();
-  const watching = !ADMIN && (LIVE || liveSlide !== null);
+  const watching = !MANAGE && !CREATE && (LIVE || liveSlide !== null);
   document.body.classList.toggle("qmode", !watching && view === "q");
   document.body.classList.toggle("present", watching || view === "present");
   if (watching){
@@ -636,7 +669,8 @@ function render(){
     return;
   }
   renderNav();
-  const fns = { loading: vLoading, nocode: vNoCode, intro: vIntro, q: vQuestion, done: vDone, results: vResults, admin: vAdmin, adminLogin: vAdminLogin, present: vPresent, stopping: vLoading };
+  const fns = { loading: vLoading, nocode: vNoCode, intro: vIntro, q: vQuestion, done: vDone, results: vResults, admin: vAdmin, adminLogin: vAdminLogin, present: vPresent, stopping: vLoading,
+    home: vHome, create: vCreate, host: vHost };
   app.replaceChildren(...[].concat(errorMsg ? el("div", { class: "err" }, errorMsg) : [], fns[view]()));
 }
 async function go(v){
@@ -648,7 +682,8 @@ async function go(v){
 
 function vLoading(){ return el("div", { class: "card" }, el("p", {}, "Laden…")); }
 function vNoCode(){
-  return el("div", { class: "card" }, el("h2", {}, "Geen quiz gevonden"));
+  return el("div", {}, el("div", { class: "card" }, el("h2", {}, "Geen quiz gevonden"),
+    el("p", {}, "Deze link klopt niet (meer). Vraag de maker om de nieuwe link.")), vHome());
 }
 
 function vIntro(){
@@ -1131,6 +1166,297 @@ function vAdmin(){
   return el("div", {}, out);
 }
 
+/* ---------- hosted quizzes (#nieuw, #host/<secret>) ----------
+   Anyone can host a quiz without an account. The host link's secret is the
+   only key to manage it; this browser remembers the ones it made. The host
+   page shows who has finished, never the results: those arrive only when the
+   host closes voting to present, so the host sees them with everyone else. */
+const managePath = p => (HOST ? "/host" : "/admin") + p;
+const manageHeaders = () => HOST ? { "X-Host-Token": HOST } : adminHeaders();
+const HOSTED_KEY = "jaarquiz:hosted";
+const hostLink = token => location.origin + "/jaarquiz#host/" + token;
+const liveLink = code => location.origin + "/jaarquiz#live/" + encodeURIComponent(code);
+const hostedList = () => (store(HOSTED_KEY) || []).filter(q => q && q.token);
+function rememberHosted(){
+  if (!HOST || !admin?.exists) return;
+  const rest = hostedList().filter(q => q.token !== HOST);
+  store(HOSTED_KEY, [{ token: HOST, title: admin.config.title, code: admin.join_code }, ...rest].slice(0, 20));
+}
+function forgetHosted(token){ store(HOSTED_KEY, hostedList().filter(q => q.token !== token)); }
+async function shareLink(url, text){
+  if (navigator.share){ try{ await navigator.share({ text, url }); return; }catch(e){ if (e.name === "AbortError") return; } }
+  try{ await navigator.clipboard.writeText(url); toast("Link gekopieerd"); }catch(e){ toast("Kopiëren lukte niet"); }
+}
+async function copyText(text, msg = "Link gekopieerd"){
+  try{ await navigator.clipboard.writeText(text); toast(msg); }catch(e){ toast("Kopiëren lukte niet"); }
+}
+
+/* Pasting: one name or question per line. Numbering and bullets from a notes
+   app or a chat are stripped; a single line of names may use commas. A
+   question may add its end labels: "Wie is het grappigst? | grappigst | serieust". */
+const cleanLine = line => line.replace(/^\s*(?:[-*•·]+|\d+\s*[.):-])\s*/, "").trim();
+function parseNames(text){
+  const lines = text.split(/\r?\n/).map(cleanLine).filter(Boolean);
+  return lines.length === 1 && lines[0].includes(",") ? lines[0].split(",").map(n => n.trim()).filter(Boolean) : lines;
+}
+function parseQuestions(text, previous = []){
+  const used = new Set();
+  const rows = text.split(/\r?\n/).map(cleanLine).filter(Boolean).map(line => {
+    const [q, top, bottom] = line.split("|").map(part => part.trim());
+    return { text: q, top: top || undefined, bottom: bottom || undefined };
+  });
+  // Keep the id of an unchanged question, so answers already given still count.
+  rows.forEach(row => {
+    const same = previous.find(q => q.text === row.text && !used.has(q.id));
+    if (same){ row.id = same.id; used.add(same.id); }
+  });
+  const taken = new Set([...used, ...previous.map(q => q.id)]);
+  let n = 1;
+  rows.forEach(row => {
+    if (row.id) return;
+    while (taken.has("q" + n)) n++;
+    row.id = "q" + n; taken.add(row.id);
+  });
+  return rows.map(({ id, text, top, bottom }) => ({ id, text, ...(top ? { top } : {}), ...(bottom ? { bottom } : {}) }));
+}
+function questionsToText(questions){
+  return questions.map(q => q.top || q.bottom ? `${q.text} | ${q.top || ""} | ${q.bottom || ""}`.replace(/\s*\|\s*$/, "") : q.text).join("\n");
+}
+function checkConfig(cfg){
+  const people = (cfg.people || []).map(p => p.name);
+  if (!cfg.title || cfg.title.length > 80) return "Geef de quiz een naam (maximaal 80 tekens).";
+  if (people.length < 2) return "Vul minstens 2 namen in, één per regel.";
+  if (people.length > 20) return "Maximaal 20 namen.";
+  const long = people.find(n => n.length > 40);
+  if (long) return `Die naam is te lang (maximaal 40 tekens): ${long.slice(0, 40)}…`;
+  const twice = people.find((n, i) => people.indexOf(n) !== i);
+  if (twice) return `${twice} staat er twee keer in. Maak de namen uniek, bijvoorbeeld met een achternaam.`;
+  const qs = cfg.questions || [];
+  if (!qs.length) return "Vul minstens 1 vraag in.";
+  if (qs.length > 40) return "Maximaal 40 vragen.";
+  const tooLong = qs.find(q => !q.text || q.text.length > 200);
+  if (tooLong) return "Een vraag mag maximaal 200 tekens zijn.";
+  if (qs.some(q => (q.top || "").length > 60 || (q.bottom || "").length > 60)) return "Een label (na de |) mag maximaal 60 tekens zijn.";
+  return "";
+}
+/* The create/edit form. Simple questions are edited as text; a config with
+   features the text can't hold (own option lists, subtitles) only as JSON. */
+function quizForm(config, label, onSubmit){
+  const advanced = config && config.questions.some(q => q.options || q.sub);
+  const title = el("input", { type: "text", maxlength: 80, value: config?.title || "", placeholder: "Bijv. Vriendinnenquiz 2026" });
+  const people = el("textarea", { class: "plain", placeholder: "Anna\nBram\nCees\n…" });
+  people.value = (config?.people || []).map(p => p.name).join("\n");
+  const questions = el("textarea", { class: "plain", placeholder: "Wie is het grappigst?\nWie komt altijd te laat? | altijd te laat | altijd op tijd\n…" });
+  questions.value = config ? questionsToText(config.questions) : "";
+  const json = el("textarea", { placeholder: '{"title": "…", "people": [{"name": "…"}], "questions": [{"id": "q1", "text": "…"}]}' });
+  if (advanced) json.value = JSON.stringify(config, null, 2);
+  const count = el("p", { class: "hint" });
+  const error = el("div", { class: "err", hidden: true });
+  const update = () => {
+    const n = parseNames(people.value).length, q = parseQuestions(questions.value).length;
+    count.textContent = `${n} ${n === 1 ? "naam" : "namen"} · ${q} ${q === 1 ? "vraag" : "vragen"}`;
+  };
+  people.addEventListener("input", update); questions.addEventListener("input", update); update();
+  const submit = el("button", { class: "btn", onclick: async () => {
+    let cfg;
+    if (json.value.trim()){
+      try{ cfg = JSON.parse(json.value); }catch(e){ error.textContent = "Dat is geen geldige JSON."; error.hidden = false; return; }
+    } else {
+      const photos = Object.fromEntries((config?.people || []).map(p => [p.name, p.photo]));
+      cfg = {
+        title: title.value.trim(),
+        people: parseNames(people.value).map(name => photos[name] ? { name, photo: photos[name] } : { name }),
+        questions: parseQuestions(questions.value, config?.questions || []),
+      };
+    }
+    const problem = checkConfig(cfg);
+    error.textContent = problem; error.hidden = !problem;
+    if (problem) return;
+    submit.disabled = true;
+    try{ await onSubmit(cfg); }
+    catch(e){ error.textContent = e.status === 422 ? "Dat klopt niet helemaal: controleer de namen en vragen." : e.message; error.hidden = false; }
+    finally{ submit.disabled = false; }
+  } }, label);
+  const simple = advanced ? [el("p", {}, "Deze quiz heeft extra opties en is alleen als JSON aan te passen.")] : [
+    el("label", { class: "field" }, "Naam van de quiz", title),
+    el("label", { class: "field" }, "Wie doen er mee? Eén naam per regel", people),
+    el("label", { class: "field" }, "Vragen, één per regel", questions),
+    el("p", { class: "hint" }, "Iedereen zet bij elke vraag alle namen op volgorde. Labels voor boven en onder mogen na een |."),
+    count,
+  ];
+  return el("div", { class: "form" }, ...simple,
+    el("details", { open: advanced }, el("summary", {}, "Of plak een JSON-configuratie"), json),
+    error, submit);
+}
+
+function vHome(){
+  const mine = hostedList();
+  return el("div", {},
+    CODE ? null : el("h1", {}, "Jaarquiz"),
+    el("div", { class: "card" }, el("h2", {}, "Maak je eigen quiz ✨"),
+      el("p", {}, "Plak namen en vragen, deel de link en presenteer samen de uitslag. Zonder account."),
+      el("a", { class: "btn", href: "#nieuw" }, "Nieuwe quiz maken")),
+    mine.length ? el("div", { class: "card" }, el("h2", {}, "Jouw quizzen"),
+      el("div", { class: "stack" }, ...mine.map(q => el("a", { class: "pick", href: "#host/" + q.token }, "🎬 ", q.title || "Quiz")))) : null);
+}
+function vCreate(){
+  return el("div", {},
+    el("h1", {}, "Nieuwe quiz"),
+    el("div", { class: "card" }, quizForm(null, "Quiz maken 🚀", async cfg => {
+      const r = await api("POST", "/new", { config: cfg });
+      store(HOSTED_KEY, [{ token: r.host_token, title: r.config.title, code: r.join_code }, ...hostedList()].slice(0, 20));
+      location.hash = "host/" + r.host_token;
+    })),
+    el("a", { class: "btn ghost", href: "#" }, "Terug"));
+}
+
+async function loadHost(){
+  try{
+    admin = await api("GET", "/host", undefined, manageHeaders());
+    quiz = admin.config; view = "host"; errorMsg = "";
+    document.title = quiz.title;
+    rememberHosted();
+  }catch(e){
+    if (e.status === 404) forgetHosted(HOST);
+    view = "home";
+    errorMsg = e.status === 404 ? "Deze beheerlink klopt niet (meer): de quiz is verwijderd of verlopen." : e.message;
+  }
+}
+async function hostCall(method, path, body, msg){
+  try{
+    admin = await api(method, "/host" + path, body, manageHeaders());
+    quiz = admin.config; errorMsg = "";
+    rememberHosted();
+    if (msg) toast(msg);
+    return true;
+  }catch(e){
+    errorMsg = e.status === 422 ? "Dat klopt niet helemaal: controleer de namen en vragen." : e.message;
+    return false;
+  }finally{ render(); }
+}
+async function startPresenting(){
+  if (!admin.closed && !confirm("Het stemmen sluit nu en de uitslag verschijnt. Klaar om te presenteren?")) return;
+  try{ admin = await api("POST", "/host/close", undefined, manageHeaders()); quiz = admin.config; }
+  catch(e){ errorMsg = e.message; render(); return; }
+  rehearsal = false; guestPreview = false; si = 0; bonusFrame = null; hostMusic = false;
+  buildSlides(); view = "present"; showFrame();
+}
+async function smallPhoto(file){
+  const bitmap = await createImageBitmap(file);
+  try{
+    // A small square avatar, centred a little above the middle (faces).
+    const side = Math.min(bitmap.width, bitmap.height), size = 192;
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = size;
+    canvas.getContext("2d").drawImage(bitmap, (bitmap.width - side) / 2, Math.max(0, (bitmap.height - side) * .35), side, side, 0, 0, size, size);
+    return canvas.toDataURL("image/jpeg", .8);
+  }finally{ bitmap.close(); }
+}
+let hostOpen = {};
+function hostDetails(key, title, ...kids){
+  const d = el("details", { class: "card", open: !!hostOpen[key] }, el("summary", {}, title), ...kids);
+  d.addEventListener("toggle", () => { hostOpen[key] = d.open; });
+  return d;
+}
+function hostPhotos(){
+  const rows = admin.config.people.map(person => {
+    const input = el("input", { type: "file", accept: "image/*", class: "visually-hidden" });
+    input.addEventListener("change", async () => {
+      const file = input.files[0]; if (!file) return;
+      let photo;
+      try{ photo = await smallPhoto(file); }catch(e){ toast("Die foto lukte niet. Probeer een andere."); return; }
+      const people = admin.config.people.map(p => p.name === person.name ? { ...p, photo } : p);
+      hostCall("PUT", "", { config: { ...admin.config, people } }, "Foto opgeslagen");
+    });
+    return el("div", { class: "person" }, av(person.name), el("span", { class: "nm" }, person.name),
+      el("label", { class: "btn small ghost" }, person.photo ? "Wijzig" : "📷 Foto", input),
+      person.photo ? el("button", { class: "btn small ghost", "aria-label": "Foto van " + person.name + " weghalen", onclick: () => {
+        const people = admin.config.people.map(p => p.name === person.name ? { name: p.name } : p);
+        hostCall("PUT", "", { config: { ...admin.config, people } }, "Foto weggehaald");
+      } }, "✕") : null);
+  });
+  return hostDetails("photos", "Foto's (optioneel)", el("div", { class: "stack" }, ...rows));
+}
+function vHost(){
+  const st = admin, link = inviteLink(st.join_code);
+  const people = st.config.people.map(p => p.name);
+  const byName = Object.fromEntries(st.responses.map(r => [r.voter, r]));
+  const done = st.responses.filter(r => r.done).length;
+  const total = st.config.questions.length;
+  const out = [el("h1", {}, st.config.title)];
+
+  if (st.closed) out.push(el("div", { class: "note" }, "Het stemmen is gesloten."));
+  else out.push(el("div", { class: "card" }, el("h2", {}, "1. Deel de link"),
+    el("code", { class: "link" }, link),
+    el("div", { class: "row" },
+      el("button", { class: "btn small", onclick: () => shareLink(link, `Doe mee met ${st.config.title}!`) }, "Delen"),
+      el("button", { class: "btn small ghost", onclick: () => copyText(link) }, "Kopieer")),
+    el("div", { style: "height:10px" }),
+    el("a", { class: "btn ghost", href: link }, "Zelf invullen 🙋")));
+
+  const t = el("table", {});
+  people.forEach(name => {
+    const r = byName[name];
+    t.append(el("tr", {}, el("td", {}, av(name), " ", name),
+      el("td", { class: "r " + (r?.done ? "ok" : "") }, !r ? "nog niet" : r.done ? "klaar ✓" : `${r.answered}/${total}`),
+      el("td", { class: "r" }, r && !st.closed ? el("button", { class: "btn small ghost", onclick: () => {
+        if (confirm(`${name} vrijgeven? Diens antwoorden worden gewist en de naam kan opnieuw gekozen worden.`))
+          hostCall("DELETE", "/responses/" + encodeURIComponent(name), undefined, name + " vrijgegeven");
+      } }, "Vrijgeven") : null)));
+  });
+  out.push(el("div", { class: "card" },
+    el("div", { class: "spread" }, el("h2", {}, `${st.closed ? "" : "2. "}Ingevuld: ${done} van ${people.length}`),
+      el("button", { class: "btn small ghost", onclick: async () => { await loadHost(); render(); toast("Bijgewerkt"); } }, "↻")),
+    t));
+
+  out.push(el("div", { class: "card" }, el("h2", {}, `${st.closed ? "" : "3. "}Presenteren`),
+    el("p", {}, st.closed ? "Je vrienden kijken live mee via hun eigen link."
+      : "Pas als je begint sluit het stemmen en zie je de uitslag, tegelijk met iedereen. Je vrienden kijken live mee via hun eigen link."),
+    el("button", { class: "btn launch", onclick: startPresenting }, st.closed ? "🎬 Verder presenteren" : "🎬 Presenteer de uitslag"),
+    el("div", { style: "height:10px" }),
+    el("button", { class: "btn ghost", onclick: startRehearsal }, "Eerst oefenen (met nepuitslag)"),
+    el("p", { class: "hint", style: "margin-top:12px" }, "Op een tv of laptop meekijken: ",
+      el("a", { href: "#", onclick: e => { e.preventDefault(); copyText(liveLink(st.join_code)); } }, "kopieer de meekijklink")),
+    st.closed ? [
+      (() => {
+        const rev = el("input", { type: "checkbox" }); rev.checked = st.revealed;
+        rev.addEventListener("change", () => hostCall("PUT", "", { revealed: rev.checked }, rev.checked ? "Uitslag zichtbaar" : "Uitslag verborgen"));
+        return el("label", { class: "toggle" }, rev, "Uitslag daarna zichtbaar voor iedereen");
+      })(),
+      el("button", { class: "btn small ghost", onclick: () => {
+        if (confirm("Stemmen weer openen? Iedereen kan dan weer antwoorden aanpassen."))
+          hostCall("POST", "/reopen", undefined, "Stemmen is weer open");
+      } }, "Stemmen weer openen"),
+    ] : null));
+
+  if (!st.closed){
+    out.push(hostDetails("edit", "Namen en vragen aanpassen",
+      quizForm(st.config, "Opslaan", async cfg => { await hostCall("PUT", "", { config: cfg }, "Opgeslagen"); })));
+    out.push(hostPhotos());
+  }
+
+  const hl = hostLink(HOST);
+  out.push(hostDetails("link", "Beheerlink en meer",
+    el("p", {}, "Alleen met deze link beheer en presenteer je de quiz. Hij is op dit apparaat bewaard; stuur hem naar jezelf als back-up."),
+    el("code", { class: "link" }, hl),
+    el("div", { class: "row" },
+      el("button", { class: "btn small ghost", onclick: () => copyText(hl, "Beheerlink gekopieerd") }, "Kopieer beheerlink")),
+    el("div", { style: "height:14px" }),
+    el("div", { class: "row" },
+      el("button", { class: "btn small ghost", onclick: () => {
+        if (confirm("Nieuwe uitnodigingslink maken? De oude link werkt dan niet meer."))
+          hostCall("PUT", "", { join_code: "new" }, "Nieuwe link gemaakt");
+      } }, "Nieuwe uitnodigingslink"),
+      el("button", { class: "btn small ghost danger", onclick: async () => {
+        if (!confirm(`"${st.config.title}" en alle antwoorden definitief verwijderen?`)) return;
+        try{ await api("DELETE", "/host", undefined, manageHeaders()); forgetHosted(HOST); location.hash = ""; }
+        catch(e){ errorMsg = e.message; render(); }
+      } }, "Quiz verwijderen")),
+    el("p", { class: "hint", style: "margin-top:12px" }, "Een quiz verdwijnt 90 dagen na de laatste wijziging.")));
+  out.push(el("a", { class: "btn ghost", href: "#" }, "Alle quizzen"));
+  return el("div", {}, out);
+}
+
 /* ---------- presentation (#presenteer) ---------- */
 /* One tap starts each question's podium reveal, from third to first.
    Awards advance one by one. Admin data lets this run before public results. */
@@ -1139,7 +1465,7 @@ let slides = [], si = 0, drumming = false, bonusFrame = null;
 let presentationResults;
 function startRehearsal(){
   guestPreview = false; rehearsalPublic = null; rehearsal = true;
-  si = 0; bonusFrame = null; hostMusic = true;
+  si = 0; bonusFrame = null; hostMusic = ADMIN;
   buildSlides();
   view = "present";
   showFrame();
@@ -1159,8 +1485,9 @@ function buildSlides(){
   } : admin.results;
   presentationResults = R;
   slides = [{ type: "intro" }];
-  const savedBonus = store(BONUS_KEY);
-  const bonus = rehearsal && !(savedBonus?.photo || savedBonus?.pokemon)
+  // The secret bonus is the admin's own; hosted quizzes don't have one.
+  const savedBonus = ADMIN ? store(BONUS_KEY) : null;
+  const bonus = !ADMIN ? null : rehearsal && !(savedBonus?.photo || savedBonus?.pokemon)
     ? demoBonus(Math.min(7, Q.length)) : savedBonus;
   Q.forEach((q, i) => {
     const res = R.questions.find(row => row.id === q.id);
@@ -1215,7 +1542,7 @@ function currentFrame(){
   const sl = slides[si];
   if (sl.bonus) return bonusFrame || sl;
   if (sl.type === "intro") return {
-    type: "intro", title: quiz.title,
+    type: "intro", title: quiz.title, hosted: !ADMIN,
     participants: presentationResults.participants, total: quiz.questions.length,
   };
   if (sl.type === "q") return {
@@ -1228,7 +1555,7 @@ function currentFrame(){
     type: "awards", awards: sl.awards.map((award, i) => i < sl.shown ? award : null),
   };
   if (sl.type === "selfKnowledge") return sl;
-  return { type: "end" };
+  return { type: "end", hosted: !ADMIN };
 }
 function publish(slide, photo = null){
   if (rehearsal) return Promise.resolve(true);
@@ -1237,7 +1564,7 @@ function publish(slide, photo = null){
   const payload = slide && { ...slide, music: hostMusic, fadeEnd };
   publishQueue = publishQueue.then(async () => {
     try{
-      await api("PUT", "/admin/presentation", { join_code: admin.join_code, slide: payload, photo }, adminHeaders());
+      await api("PUT", managePath("/presentation"), { join_code: admin.join_code, slide: payload, photo }, manageHeaders());
       publicFrame = slide; publicPhoto = photo;
       liveStatus = "";
       return true;
@@ -1261,14 +1588,15 @@ async function stopPresentation(){
   if (drumming || view !== "present") return;
   cancelPodium();
   if (rehearsal){
-    rehearsal = false; view = "admin"; hostMusic = false; pokemonSound(); clearRoom(); render();
+    rehearsal = false; view = HOST ? "host" : "admin"; hostMusic = false; pokemonSound(); clearRoom(); render();
     return;
   }
   view = "stopping";
   pokemonSound();
   syncMusic();
-  if (await publish(null)) location.hash = "beheer";
-  else { view = "present"; render(); }
+  if (!(await publish(null))){ view = "present"; render(); return; }
+  if (HOST){ clearRoom(); await loadHost(); render(); }
+  else location.hash = "beheer";
 }
 async function pollLive(){
   try{
@@ -1430,11 +1758,11 @@ function vPresent(){
     el("button", { onclick: () => step(-1) }, "⬅️ terug"),
     el("span", {}, `${rehearsal ? "" : "LIVE · "}${si + 1} / ${slides.length}`),
     el("button", { onclick: () => step(1) }, "Verder →"),
-    el("button", { onclick: () => {
+    ADMIN ? el("button", { onclick: () => {
       fadeEnd = 0; hostMusic = !hostMusic;
       render();
       publish(publicFrame, publicPhoto);
-    } }, hostMusic ? "■ Stop muziek" : "▶ Paloma Blanca"),
+    } }, hostMusic ? "■ Stop muziek" : "▶ Paloma Blanca") : null,
     ownFrame.bonus && !drumming ? el("button", { onclick: shareBonus }, rehearsal ? "Test delen met gasten" : "Onthul voor iedereen") : null,
     rehearsal ? el("button", { onclick: () => { guestPreview = !guestPreview; render(); } }, guestPreview ? "Beheerdersbeeld" : "Gastenbeeld") : null,
     rehearsal ? rehearsalJump() : el("button", { onclick: () => copyInviteLink() }, "Kopieer uitnodigingslink"),
@@ -1487,7 +1815,7 @@ function renderFrame(sl, host){
     wrap.append(el("div", { class: "center" },
       el("div", { class: "big" }, "🎬🥁🍿"),
       el("h1", {}, sl.title || "Jaarquiz ✨🤖"),
-      el("p", {}, `${sl.participants} jaargenoten hebben gestemd 🗳️💯 · ${sl.total} vragen 🧠`)));
+      el("p", {}, `${sl.participants} ${sl.hosted ? "mensen" : "jaargenoten"} hebben gestemd 🗳️💯 · ${sl.total} vragen 🧠`)));
   } else if (sl.type === "q"){
     const ol = el("ol", {});
     const firstVisible = sl.rows.findIndex(Boolean);
@@ -1529,8 +1857,8 @@ function renderFrame(sl, host){
   } else {
     wrap.append(el("div", { class: "center" },
       el("div", { class: "big" }, "🍻🫶🎉"),
-      el("h1", {}, "Proost, jaargenoten! ✨"),
-      el("p", {}, "Tot de volgende jaarquiz 🚀🤖💯")));
+      el("h1", {}, sl.hosted ? "Proost! ✨" : "Proost, jaargenoten! ✨"),
+      el("p", {}, sl.hosted ? "Bedankt voor het meedoen 🚀💯" : "Tot de volgende jaarquiz 🚀🤖💯")));
   }
   return wrap;
 }
@@ -1552,12 +1880,14 @@ window.addEventListener("keydown", (e) => {
 
 /* ---------- boot ---------- */
 (async () => {
+  if (CREATE){ view = "create"; render(); return; }
+  if (HOST){ await loadHost(); render(); return; }
   if (ADMIN){
     await loadAdmin();
     if (PRESENT && view === "admin" && admin?.exists){ buildSlides(); hostMusic = true; view = "present"; showFrame(); return; }
     render(); return;
   }
-  if (!CODE){ view = "nocode"; render(); return; }
+  if (!CODE){ view = "home"; render(); return; }
   try{ quiz = await api("GET", `/${encodeURIComponent(CODE)}`); }
   catch(e){ view = "nocode"; errorMsg = e.code === "quiz_not_found" ? "" : e.message; render(); return; }
   document.title = quiz.title || "Jaarquiz";

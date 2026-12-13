@@ -1,4 +1,4 @@
-"""Jaarquiz: admin-only config, first-come names, private answers, aggregate results."""
+"""Jaarquiz: admin and hosted quizzes, first-come names, private answers, aggregate results."""
 import pytest
 import pytest_asyncio
 
@@ -6,15 +6,20 @@ from routers.jaarquiz import QuizConfig, compute_results
 
 SCHEMA = """
     CREATE TABLE jaarquiz (
-        id INTEGER PRIMARY KEY,
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
         join_code TEXT NOT NULL UNIQUE,
         config TEXT NOT NULL,
         live_state TEXT NOT NULL DEFAULT '{}',
         live_photo TEXT,
         revealed BOOLEAN NOT NULL DEFAULT 0,
+        closed BOOLEAN NOT NULL DEFAULT 0,
+        host_token_hash TEXT UNIQUE,
+        expires_at TIMESTAMP,
         created_at TIMESTAMP,
         updated_at TIMESTAMP
     );
+    -- as migration 0086's sequence: hosted quizzes start after id 1
+    INSERT INTO sqlite_sequence (name, seq) VALUES ('jaarquiz', 1);
     CREATE TABLE jaarquiz_responses (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         quiz_id INTEGER NOT NULL,
@@ -292,3 +297,136 @@ def test_unsubmitted_ballots_do_not_break_a_bronze_tie():
     result = compute_results(config, ballots)
     assert result["participants"] == 2
     assert [r["rank"] for r in result["questions"][0]["rows"]] == [1, 2, 3, 3]
+
+
+# ── hosted quizzes ────────────────────────────────────────────────────────────
+
+HOSTED = {
+    "title": "Zus",
+    "people": [{"name": n} for n in PEOPLE],
+    "questions": [{"id": "q1", "text": "Wie is het grappigst?"}],
+}
+
+
+async def _host(client, config=HOSTED):
+    r = await client.post("/api/jaarquiz/new", json={"config": config})
+    assert r.status_code == 201, r.text
+    body = r.json()
+    return body["join_code"], {"X-Host-Token": body["host_token"]}
+
+
+@pytest.mark.asyncio
+async def test_anyone_can_host_and_the_host_link_never_shows_results(client, db):
+    code, host = await _host(client)
+    state = (await client.get("/api/jaarquiz/host", headers=host)).json()
+    assert state["config"]["title"] == "Zus" and state["closed"] is False
+    assert "results" not in state and "group_knowledge" not in state
+
+    # Only the hash of the host token is stored.
+    rows = await db.execute_fetchall("SELECT id, host_token_hash, expires_at FROM jaarquiz")
+    assert rows[0]["host_token_hash"] != host["X-Host-Token"] and rows[0]["expires_at"]
+    assert rows[0]["id"] != 1  # id 1 stays the admin's quiz
+
+    assert (await client.get("/api/jaarquiz/host")).status_code == 401
+    assert (await client.get("/api/jaarquiz/host", headers={"X-Host-Token": "nope"})).status_code == 404
+
+    ann = await _join(client, code, "Ann")
+    await client.put(f"/api/jaarquiz/{code}/me", headers=ann,
+                     json={"answers": {"q1": ["Bob", "Ann", "Cas"]}, "done": True})
+    state = (await client.get("/api/jaarquiz/host", headers=host)).json()
+    assert state["responses"][0]["done"] is True and "results" not in state
+
+    # Publishing slides needs voting to be closed first.
+    early = await client.put("/api/jaarquiz/host/presentation", headers=host,
+                             json={"join_code": code, "slide": {"type": "intro"}})
+    assert early.status_code == 409
+
+    closed = (await client.post("/api/jaarquiz/host/close", headers=host)).json()
+    assert closed["closed"] is True
+    assert closed["results"]["questions"][0]["rows"][0]["name"] == "Bob"
+
+    # Closed: nobody can change answers or join any more.
+    assert (await client.put(f"/api/jaarquiz/{code}/me", headers=ann,
+                             json={"answers": {"q1": ["Ann", "Bob", "Cas"]}})).status_code == 409
+    late = await client.post(f"/api/jaarquiz/{code}/join", json={"voter": "Bob"})
+    assert late.status_code == 409 and late.json()["detail"] == "quiz_closed"
+    assert (await client.put("/api/jaarquiz/host", headers=host,
+                             json={"config": HOSTED})).status_code == 409
+
+    ok = await client.put("/api/jaarquiz/host/presentation", headers=host,
+                          json={"join_code": code, "slide": {"type": "intro"}})
+    assert ok.status_code == 200
+    live = (await client.get(f"/api/jaarquiz/{code}/presentation")).json()
+    assert live["slide"]["type"] == "intro"
+
+
+@pytest.mark.asyncio
+async def test_hosted_quizzes_are_separate_from_each_other_and_the_admin(client, admin_header):
+    admin_code = await _setup(client, admin_header)
+    code_a, host_a = await _host(client)
+    code_b, host_b = await _host(client)
+    assert len({admin_code, code_a, code_b}) == 3
+
+    await _join(client, code_a, "Ann")
+    # Ann is taken in quiz A only.
+    assert (await client.get(f"/api/jaarquiz/{code_b}")).json()["taken"] == []
+    assert (await client.get(f"/api/jaarquiz/{admin_code}")).json()["taken"] == []
+    assert (await client.get("/api/jaarquiz/admin", headers=admin_header)).json()["responses"] == []
+
+    # Host B can't free names in, or see, quiz A.
+    await client.delete("/api/jaarquiz/host/responses/Ann", headers=host_b)
+    assert (await client.get(f"/api/jaarquiz/{code_a}")).json()["taken"] == ["Ann"]
+    await client.delete("/api/jaarquiz/host/responses/Ann", headers=host_a)
+    assert (await client.get(f"/api/jaarquiz/{code_a}")).json()["taken"] == []
+
+    # The admin quiz is still served as before.
+    assert (await client.get(f"/api/jaarquiz/{admin_code}")).json()["title"] == "Test"
+
+
+@pytest.mark.asyncio
+async def test_host_can_edit_reveal_reopen_and_delete(client, db):
+    code, host = await _host(client)
+    edited = {**HOSTED, "title": "Zus 2"}
+    r = await client.put("/api/jaarquiz/host", headers=host, json={"config": edited})
+    assert r.status_code == 200 and r.json()["config"]["title"] == "Zus 2"
+
+    # Results can only go public once voting is closed.
+    assert (await client.put("/api/jaarquiz/host", headers=host, json={"revealed": True})).status_code == 409
+    await client.post("/api/jaarquiz/host/close", headers=host)
+    assert (await client.put("/api/jaarquiz/host", headers=host, json={"revealed": True})).json()["revealed"]
+    assert (await client.get(f"/api/jaarquiz/{code}/results")).status_code == 200
+
+    reopened = (await client.post("/api/jaarquiz/host/reopen", headers=host)).json()
+    assert reopened["closed"] is False and reopened["revealed"] is False
+
+    rotated = (await client.put("/api/jaarquiz/host", headers=host, json={"join_code": "new"})).json()
+    assert rotated["join_code"] != code
+    assert (await client.get(f"/api/jaarquiz/{code}")).status_code == 404
+
+    assert (await client.delete("/api/jaarquiz/host", headers=host)).status_code == 204
+    assert (await client.get("/api/jaarquiz/host", headers=host)).status_code == 404
+    assert await db.execute_fetchall("SELECT 1 FROM jaarquiz") == []
+
+
+@pytest.mark.asyncio
+async def test_expired_hosted_quizzes_disappear(client, db):
+    code, host = await _host(client)
+    await db.execute("UPDATE jaarquiz SET expires_at = '2000-01-01T00:00:00'")
+    await db.commit()
+    assert (await client.get(f"/api/jaarquiz/{code}")).status_code == 404
+    assert (await client.get("/api/jaarquiz/host", headers=host)).status_code == 404
+    assert (await client.get(f"/api/jaarquiz/{code}/presentation")).status_code == 404
+    # The next creation sweeps it away.
+    await _host(client)
+    assert len(await db.execute_fetchall("SELECT 1 FROM jaarquiz")) == 1
+
+
+@pytest.mark.asyncio
+async def test_hosting_is_rate_limited_and_size_capped(client, db):
+    big = {**HOSTED, "people": [{"name": f"P{i}", "photo": "data:image/jpeg;base64," + "A" * 100_000}
+                                for i in range(4)]}
+    r = await client.post("/api/jaarquiz/new", json={"config": big})
+    assert r.status_code == 413 and r.json()["detail"] == "config_too_large"
+    for _ in range(4):
+        await _host(client)
+    assert (await client.post("/api/jaarquiz/new", json={"config": HOSTED})).status_code == 429

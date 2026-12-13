@@ -204,6 +204,13 @@ POLICY_ENTRIES = (
     ("POST", "/api/jaarquiz/{code}/join", GUEST_OR_PUBLIC, "The quiz's invite code admits a participant; a name can be claimed once and touches no household data."),
     ("POST", "/api/jaarquiz/{code}/waiting-room", GUEST_OR_PUBLIC, "The quiz invite code admits anonymous, expiring presence while the waiting room is open."),
     ("PUT", "/api/jaarquiz/{code}/me", GUEST_OR_PUBLIC, "A participant token (only its hash stored) lets someone change only their own quiz answers."),
+    ("POST", "/api/jaarquiz/new", GUEST_OR_PUBLIC, "Anyone may host a quiz: rate-limited per IP, size-capped, capped in total and expiring; it touches no household data."),
+    ("PUT", "/api/jaarquiz/host", GUEST_OR_PUBLIC, "A secret host token (only its hash stored) manages that one hosted quiz and touches no household data."),
+    ("DELETE", "/api/jaarquiz/host", GUEST_OR_PUBLIC, "A secret host token (only its hash stored) manages that one hosted quiz and touches no household data."),
+    ("POST", "/api/jaarquiz/host/close", GUEST_OR_PUBLIC, "A secret host token (only its hash stored) manages that one hosted quiz and touches no household data."),
+    ("POST", "/api/jaarquiz/host/reopen", GUEST_OR_PUBLIC, "A secret host token (only its hash stored) manages that one hosted quiz and touches no household data."),
+    ("PUT", "/api/jaarquiz/host/presentation", GUEST_OR_PUBLIC, "A secret host token (only its hash stored) manages that one hosted quiz and touches no household data."),
+    ("DELETE", "/api/jaarquiz/host/responses/{voter}", GUEST_OR_PUBLIC, "A secret host token (only its hash stored) manages that one hosted quiz and touches no household data."),
     ("POST", "/api/notifications/snooze", GUEST_OR_PUBLIC, "A signed email capability token authorizes a limited push-snooze action."),
     ("POST", "/api/notifications/unsubscribe", GUEST_OR_PUBLIC, "A signed email capability token switches off that account's digest (confirm button or RFC 8058 one-click)."),
 )

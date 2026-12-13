@@ -17,6 +17,24 @@ then served as aggregates (average place per person), never per participant.
     PUT    /api/jaarquiz/{code}/me                     save own answers   (X-Quiz-Token)
     GET    /api/jaarquiz/{code}/results                aggregates, once revealed
 
+    POST   /api/jaarquiz/new                           anyone: host a quiz -> host token
+    GET    /api/jaarquiz/host                          host: config + progress, never results (X-Host-Token)
+    PUT    /api/jaarquiz/host                          host: edit config / rotate code / reveal
+    POST   /api/jaarquiz/host/close                    host: close voting -> results, to present
+    POST   /api/jaarquiz/host/reopen                   host: open voting again
+    PUT    /api/jaarquiz/host/presentation             host: publish the visible slide (closed only)
+    DELETE /api/jaarquiz/host/responses/{voter}        host: free a claimed name
+    DELETE /api/jaarquiz/host                          host: delete the quiz
+
+Hosted quizzes. Anyone can host one from /jaarquiz#nieuw, without an account.
+The host gets a secret host link (only its SHA-256 is stored), and plays along
+through the ordinary invite link like everyone else. The host link shows who
+has finished but never the results: those are served once, when the host
+closes voting to start presenting, so the host sees them with the room.
+Creation is rate-limited per IP, a hosted quiz is smaller than the admin's
+(MAX_HOSTED_CONFIG_BYTES), and it expires HOSTED_TTL after its last host
+action; expired rows are deleted lazily on the next creation.
+
 Who is who. The join code in the invite link admits someone to the quiz; the
 name they pick is claimed once (first come) and bound to a random token kept in
 their browser. Only its SHA-256 is stored. Nobody can prove they are who they
@@ -24,7 +42,8 @@ pick, but nobody can overwrite someone else's answers either, and the admin can
 free a name that was claimed by mistake.
 
 The repo is public, so the names, photos and questions are not in it: the admin
-loads them as config, which is stored in the database (one quiz, row id 1).
+loads them as config, which is stored in the database (the admin's quiz is row
+id 1; hosted quizzes take the ids after it).
 
 Errors carry machine-readable codes in `detail`; the page translates them.
 """
@@ -32,7 +51,7 @@ from __future__ import annotations
 
 import json
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from typing import Optional
 
@@ -41,11 +60,15 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from auth import require_admin
 from database import db_dep
+from services.rate_limit import rate_limit
 
 router = APIRouter(prefix="/jaarquiz", tags=["jaarquiz"])
 
-QUIZ_ID = 1
+QUIZ_ID = 1  # the admin's quiz
 MAX_CONFIG_BYTES = 600_000  # ten small inline photos fit comfortably
+MAX_HOSTED_CONFIG_BYTES = 300_000  # twenty ~10 KB avatars, as the page makes them
+MAX_HOSTED_QUIZZES = 2_000  # live hosted quizzes, all hosts together
+HOSTED_TTL = timedelta(days=90)
 MAX_PEOPLE = 20
 MAX_QUESTIONS = 40
 
@@ -186,36 +209,54 @@ class AnswersBody(BaseModel):
 
 # ── storage ───────────────────────────────────────────────────────────────────
 
-async def _load_quiz(db) -> Optional[dict]:
-    rows = await db.execute_fetchall(
-        "SELECT id, join_code, config, revealed FROM jaarquiz WHERE id = ?", (QUIZ_ID,)
-    )
-    if not rows:
-        return None
-    row = rows[0]
-    stored = json.loads(row["config"])
+_QUIZ_COLUMNS = "id, join_code, config, revealed, closed, expires_at"
+
+
+def _quiz_from_row(row) -> dict:
     return {
+        "id": row["id"],
         "join_code": row["join_code"],
-        "config": QuizConfig.model_validate(stored),
-        "presentation": stored.get("_presentation"),
-        "waiting_visitors": _active_visitors(stored),
+        "config": QuizConfig.model_validate(json.loads(row["config"])),
         "revealed": bool(row["revealed"]),
+        "closed": bool(row["closed"]),
+        "hosted": row["expires_at"] is not None,
     }
 
 
+async def _load_quiz(db, quiz_id: int = QUIZ_ID) -> Optional[dict]:
+    rows = await db.execute_fetchall(
+        f"SELECT {_QUIZ_COLUMNS} FROM jaarquiz WHERE id = ?", (quiz_id,)
+    )
+    return _quiz_from_row(rows[0]) if rows else None
+
+
 async def _quiz_by_code(db, code: str) -> dict:
-    quiz = await _load_quiz(db)
-    # Constant-time compare; a wrong code looks exactly like no quiz at all.
-    if not quiz or not secrets.compare_digest(quiz["join_code"], code):
+    rows = await db.execute_fetchall(
+        f"SELECT {_QUIZ_COLUMNS} FROM jaarquiz "
+        "WHERE join_code = ? AND (expires_at IS NULL OR expires_at > ?)",
+        (code, _now()),
+    )
+    # A wrong code looks exactly like no quiz at all.
+    if not rows or not secrets.compare_digest(rows[0]["join_code"], code):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "quiz_not_found")
-    return quiz
+    return _quiz_from_row(rows[0])
 
 
-async def _responses(db) -> list[dict]:
+async def _quiz_id(db, code: str) -> int:
+    rows = await db.execute_fetchall(
+        "SELECT id FROM jaarquiz WHERE join_code = ? AND (expires_at IS NULL OR expires_at > ?)",
+        (code, _now()),
+    )
+    if not rows:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "quiz_not_found")
+    return rows[0]["id"]
+
+
+async def _responses(db, quiz_id: int) -> list[dict]:
     rows = await db.execute_fetchall(
         "SELECT voter, answers, done, updated_at FROM jaarquiz_responses "
         "WHERE quiz_id = ? ORDER BY voter",
-        (QUIZ_ID,),
+        (quiz_id,),
     )
     out = []
     for r in rows:
@@ -238,7 +279,7 @@ async def _participant(db, code: str, token: Optional[str]) -> tuple[dict, dict]
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "token_required")
     rows = await db.execute_fetchall(
         "SELECT voter, answers, done FROM jaarquiz_responses WHERE quiz_id = ? AND token_hash = ?",
-        (QUIZ_ID, _hash(token)),
+        (quiz["id"], _hash(token)),
     )
     if not rows:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "token_invalid")
@@ -359,15 +400,16 @@ def compute_group_knowledge(config: QuizConfig, responses: list[dict]) -> list[d
 
 # ── admin ─────────────────────────────────────────────────────────────────────
 
-async def _admin_state(db) -> dict:
-    quiz = await _load_quiz(db)
+async def _manage_state(db, quiz: Optional[dict], with_results: bool) -> dict:
+    """What the admin page (with results) and a host page (without) show."""
     if not quiz:
         return {"exists": False}
-    responses = await _responses(db)
-    return {
+    responses = await _responses(db, quiz["id"])
+    state = {
         "exists": True,
         "join_code": quiz["join_code"],
         "revealed": quiz["revealed"],
+        "closed": quiz["closed"],
         "config": _public_config(quiz["config"]),
         "responses": [
             {
@@ -378,9 +420,15 @@ async def _admin_state(db) -> dict:
             }
             for r in responses
         ],
-        "results": compute_results(quiz["config"], responses),
-        "group_knowledge": compute_group_knowledge(quiz["config"], responses),
     }
+    if with_results:
+        state["results"] = compute_results(quiz["config"], responses)
+        state["group_knowledge"] = compute_group_knowledge(quiz["config"], responses)
+    return state
+
+
+async def _admin_state(db) -> dict:
+    return await _manage_state(db, await _load_quiz(db), with_results=True)
 
 
 @router.get("/admin")
@@ -421,8 +469,7 @@ async def admin_put(body: AdminUpdate, admin=Depends(require_admin), db=Depends(
     return await _admin_state(db)
 
 
-@router.put("/admin/presentation")
-async def admin_presentation(body: PresentationUpdate, admin=Depends(require_admin), db=Depends(db_dep)):
+async def _publish(db, quiz_id: int, body: "PresentationUpdate") -> dict:
     # A frame and its optional cropped photo become visible in the same commit.
     raw = json.dumps(body.slide, ensure_ascii=False)
     if len(raw.encode("utf-8")) > 24_000:
@@ -430,7 +477,7 @@ async def admin_presentation(body: PresentationUpdate, admin=Depends(require_adm
     for _ in range(3):
         rows = await db.execute_fetchall(
             "SELECT live_state FROM jaarquiz WHERE id = ? AND join_code = ?",
-            (QUIZ_ID, body.join_code),
+            (quiz_id, body.join_code),
         )
         if not rows:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "quiz_not_found")
@@ -445,14 +492,19 @@ async def admin_presentation(body: PresentationUpdate, admin=Depends(require_adm
         # Compare against what we read so a concurrent config edit can't be lost.
         updated = await db.execute_fetchall(
             "UPDATE jaarquiz SET live_state = ? WHERE id = ? AND join_code = ? AND live_state = ? RETURNING id",
-            (json.dumps(stored, ensure_ascii=False), QUIZ_ID, body.join_code, previous),
+            (json.dumps(stored, ensure_ascii=False), quiz_id, body.join_code, previous),
         )
         if updated:
-            await db.execute("UPDATE jaarquiz SET live_photo = ? WHERE id = ?", (body.photo, QUIZ_ID))
+            await db.execute("UPDATE jaarquiz SET live_photo = ? WHERE id = ?", (body.photo, quiz_id))
             await db.commit()
             return {"ok": True}
         await db.rollback()
     raise HTTPException(status.HTTP_409_CONFLICT, "presentation_changed")
+
+
+@router.put("/admin/presentation")
+async def admin_presentation(body: PresentationUpdate, admin=Depends(require_admin), db=Depends(db_dep)):
+    return await _publish(db, QUIZ_ID, body)
 
 
 @router.delete("/admin/responses/{voter}")
@@ -464,17 +516,165 @@ async def admin_free_name(voter: str, admin=Depends(require_admin), db=Depends(d
     return await _admin_state(db)
 
 
+# ── hosted quizzes ───────────────────────────────────────────────────────────
+
+class NewQuiz(BaseModel):
+    config: QuizConfig
+
+
+class HostUpdate(BaseModel):
+    config: Optional[QuizConfig] = None
+    # "new" rotates the invite code, which invalidates the old invite link.
+    join_code: Optional[str] = None
+    revealed: Optional[bool] = None
+
+
+def _hosted_size_check(config: QuizConfig) -> str:
+    raw = json.dumps(config.model_dump(), ensure_ascii=False)
+    if len(raw.encode("utf-8")) > MAX_HOSTED_CONFIG_BYTES:
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "config_too_large")
+    return raw
+
+
+async def _host_quiz(db, token: Optional[str]) -> dict:
+    if not token:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "host_token_required")
+    rows = await db.execute_fetchall(
+        f"SELECT {_QUIZ_COLUMNS} FROM jaarquiz WHERE host_token_hash = ? AND expires_at > ?",
+        (_hash(token), _now()),
+    )
+    if not rows:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "quiz_not_found")
+    return _quiz_from_row(rows[0])
+
+
+async def _touch(db, quiz_id: int, **columns) -> None:
+    """Write host changes and push the expiry out: a quiz in use stays."""
+    columns["updated_at"] = _now()
+    columns["expires_at"] = _now() + HOSTED_TTL
+    assignments = ", ".join(f"{name} = ?" for name in columns)
+    await db.execute(
+        f"UPDATE jaarquiz SET {assignments} WHERE id = ?", (*columns.values(), quiz_id)
+    )
+    await db.commit()
+
+
+@router.post(
+    "/new",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit("jaarquiz-new", limit=5, window_s=3600))],
+)
+async def host_create(body: NewQuiz, db=Depends(db_dep)):
+    raw = _hosted_size_check(body.config)
+    now = _now()
+    # Expired quizzes go here rather than on a timer, so nothing polls Neon.
+    await db.execute("DELETE FROM jaarquiz WHERE expires_at IS NOT NULL AND expires_at <= ?", (now,))
+    live = await db.execute_fetchall(
+        "SELECT COUNT(*) AS n FROM jaarquiz WHERE expires_at IS NOT NULL", ()
+    )
+    if live and live[0]["n"] >= MAX_HOSTED_QUIZZES:
+        await db.commit()
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "too_many_quizzes")
+    token = secrets.token_urlsafe(24)
+    rows = await db.execute_fetchall(
+        "INSERT INTO jaarquiz (join_code, config, revealed, closed, host_token_hash, "
+        "expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+        (secrets.token_urlsafe(9), raw, False, False, _hash(token), now + HOSTED_TTL, now, now),
+    )
+    await db.commit()
+    state = await _manage_state(db, await _load_quiz(db, rows[0]["id"]), with_results=False)
+    return {"host_token": token, **state}
+
+
+@router.get("/host")
+async def host_get(x_host_token: Optional[str] = Header(default=None), db=Depends(db_dep)):
+    return await _manage_state(db, await _host_quiz(db, x_host_token), with_results=False)
+
+
+@router.put("/host")
+async def host_put(body: HostUpdate, x_host_token: Optional[str] = Header(default=None), db=Depends(db_dep)):
+    quiz = await _host_quiz(db, x_host_token)
+    changes: dict = {}
+    if body.config is not None:
+        if quiz["closed"]:
+            raise HTTPException(status.HTTP_409_CONFLICT, "quiz_closed")
+        changes["config"] = _hosted_size_check(body.config)
+    if body.join_code == "new":
+        changes["join_code"] = secrets.token_urlsafe(9)
+        changes["live_state"] = "{}"
+        changes["live_photo"] = None
+    if body.revealed is not None:
+        # Making the results public only makes sense once voting is closed.
+        if body.revealed and not quiz["closed"]:
+            raise HTTPException(status.HTTP_409_CONFLICT, "quiz_open")
+        changes["revealed"] = body.revealed
+    await _touch(db, quiz["id"], **changes)
+    return await _manage_state(db, await _load_quiz(db, quiz["id"]), with_results=False)
+
+
+@router.post("/host/close")
+async def host_close(x_host_token: Optional[str] = Header(default=None), db=Depends(db_dep)):
+    """Close voting and hand the host the results, to present them.
+
+    This is the only host route that serves results, and it closes voting
+    first, so the host can't see the scores and still change their own."""
+    quiz = await _host_quiz(db, x_host_token)
+    if not quiz["closed"]:
+        await _touch(db, quiz["id"], closed=True)
+    responses = await _responses(db, quiz["id"])
+    state = await _manage_state(db, await _load_quiz(db, quiz["id"]), with_results=False)
+    state["results"] = compute_results(quiz["config"], responses)
+    state["group_knowledge"] = compute_group_knowledge(quiz["config"], responses)
+    return state
+
+
+@router.post("/host/reopen")
+async def host_reopen(x_host_token: Optional[str] = Header(default=None), db=Depends(db_dep)):
+    quiz = await _host_quiz(db, x_host_token)
+    await _touch(db, quiz["id"], closed=False, revealed=False, live_state="{}", live_photo=None)
+    return await _manage_state(db, await _load_quiz(db, quiz["id"]), with_results=False)
+
+
+@router.put("/host/presentation")
+async def host_presentation(body: PresentationUpdate, x_host_token: Optional[str] = Header(default=None),
+                            db=Depends(db_dep)):
+    quiz = await _host_quiz(db, x_host_token)
+    if body.slide is not None and not quiz["closed"]:
+        raise HTTPException(status.HTTP_409_CONFLICT, "quiz_open")
+    return await _publish(db, quiz["id"], body)
+
+
+@router.delete("/host/responses/{voter}")
+async def host_free_name(voter: str, x_host_token: Optional[str] = Header(default=None), db=Depends(db_dep)):
+    quiz = await _host_quiz(db, x_host_token)
+    await db.execute(
+        "DELETE FROM jaarquiz_responses WHERE quiz_id = ? AND voter = ?", (quiz["id"], voter)
+    )
+    await _touch(db, quiz["id"])
+    return await _manage_state(db, await _load_quiz(db, quiz["id"]), with_results=False)
+
+
+@router.delete("/host", status_code=status.HTTP_204_NO_CONTENT)
+async def host_delete(x_host_token: Optional[str] = Header(default=None), db=Depends(db_dep)):
+    quiz = await _host_quiz(db, x_host_token)
+    await db.execute("DELETE FROM jaarquiz_responses WHERE quiz_id = ?", (quiz["id"],))
+    await db.execute("DELETE FROM jaarquiz WHERE id = ?", (quiz["id"],))
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 # ── participants ──────────────────────────────────────────────────────────────
 
 @router.get("/{code}")
 async def quiz_get(code: str, db=Depends(db_dep)):
     quiz = await _quiz_by_code(db, code)
     rows = await db.execute_fetchall(
-        "SELECT voter FROM jaarquiz_responses WHERE quiz_id = ?", (QUIZ_ID,)
+        "SELECT voter FROM jaarquiz_responses WHERE quiz_id = ?", (quiz["id"],)
     )
     return {
         **_public_config(quiz["config"]),
         "revealed": quiz["revealed"],
+        "closed": quiz["closed"],
         "taken": sorted(r["voter"] for r in rows),
     }
 
@@ -485,8 +685,10 @@ async def quiz_join(code: str, body: JoinBody, db=Depends(db_dep)):
     voter = body.voter.strip()
     if voter not in quiz["config"].names():
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown_voter")
+    if quiz["closed"] or quiz["revealed"]:
+        raise HTTPException(status.HTTP_409_CONFLICT, "quiz_closed")
     taken = await db.execute_fetchall(
-        "SELECT 1 FROM jaarquiz_responses WHERE quiz_id = ? AND voter = ?", (QUIZ_ID, voter)
+        "SELECT 1 FROM jaarquiz_responses WHERE quiz_id = ? AND voter = ?", (quiz["id"], voter)
     )
     if taken:
         raise HTTPException(status.HTTP_409_CONFLICT, "voter_taken")
@@ -496,7 +698,7 @@ async def quiz_join(code: str, body: JoinBody, db=Depends(db_dep)):
         await db.execute(
             "INSERT INTO jaarquiz_responses (quiz_id, voter, token_hash, answers, done, created_at, updated_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (QUIZ_ID, voter, _hash(token), "{}", False, now, now),
+            (quiz["id"], voter, _hash(token), "{}", False, now, now),
         )
         await db.commit()
     except Exception as exc:  # the UNIQUE (quiz_id, voter) lost a race
@@ -520,7 +722,7 @@ async def quiz_save(
     db=Depends(db_dep),
 ):
     quiz, me = await _participant(db, code, x_quiz_token)
-    if quiz["revealed"]:
+    if quiz["revealed"] or quiz["closed"]:
         raise HTTPException(status.HTTP_409_CONFLICT, "quiz_closed")
     config: QuizConfig = quiz["config"]
     by_id = {q.id: q for q in config.questions}
@@ -537,7 +739,7 @@ async def quiz_save(
     await db.execute(
         "UPDATE jaarquiz_responses SET answers = ?, done = ?, updated_at = ? "
         "WHERE quiz_id = ? AND token_hash = ?",
-        (json.dumps(answers, ensure_ascii=False), done, _now(), QUIZ_ID, _hash(x_quiz_token)),
+        (json.dumps(answers, ensure_ascii=False), done, _now(), quiz["id"], _hash(x_quiz_token)),
     )
     await db.commit()
     return {"voter": me["voter"], "answers": answers, "done": done}
@@ -547,18 +749,19 @@ async def quiz_save(
 async def waiting_room(code: str, body: WaitingVisitor, response: Response,
                        x_quiz_token: Optional[str] = Header(default=None), db=Depends(db_dep)):
     """Anonymous, expiring tab presence shared by all API workers."""
+    quiz_id = await _quiz_id(db, code)
     voter = None
     if x_quiz_token:
         rows = await db.execute_fetchall(
             "SELECT voter FROM jaarquiz_responses WHERE quiz_id = ? AND token_hash = ?",
-            (QUIZ_ID, _hash(x_quiz_token)),
+            (quiz_id, _hash(x_quiz_token)),
         )
         if rows:
             voter = rows[0]["voter"]
     response.headers["Cache-Control"] = "no-store"
     for _ in range(3):
         rows = await db.execute_fetchall(
-            "SELECT live_state FROM jaarquiz WHERE id = ? AND join_code = ?", (QUIZ_ID, code)
+            "SELECT live_state FROM jaarquiz WHERE id = ? AND join_code = ?", (quiz_id, code)
         )
         if not rows:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "quiz_not_found")
@@ -589,7 +792,7 @@ async def waiting_room(code: str, body: WaitingVisitor, response: Response,
         stored["_waiting_visitors"] = visitors
         updated = await db.execute_fetchall(
             "UPDATE jaarquiz SET live_state = ? WHERE id = ? AND join_code = ? AND live_state = ? RETURNING id",
-            (json.dumps(stored, ensure_ascii=False), QUIZ_ID, code, previous),
+            (json.dumps(stored, ensure_ascii=False), quiz_id, code, previous),
         )
         if updated:
             await db.commit()
@@ -600,7 +803,10 @@ async def waiting_room(code: str, body: WaitingVisitor, response: Response,
 
 @router.get("/{code}/presentation")
 async def quiz_presentation(code: str, response: Response, db=Depends(db_dep)):
-    rows = await db.execute_fetchall("SELECT live_state FROM jaarquiz WHERE id = ? AND join_code = ?", (QUIZ_ID, code))
+    rows = await db.execute_fetchall(
+        "SELECT live_state FROM jaarquiz WHERE join_code = ? AND (expires_at IS NULL OR expires_at > ?)",
+        (code, _now()),
+    )
     if not rows:
         raise HTTPException(404, "quiz_not_found")
     state = json.loads(rows[0]["live_state"])
@@ -613,7 +819,10 @@ async def quiz_presentation(code: str, response: Response, db=Depends(db_dep)):
 
 @router.get("/{code}/photo/{frame_id}")
 async def live_photo(code: str, frame_id: str, response: Response, db=Depends(db_dep)):
-    rows = await db.execute_fetchall("SELECT live_state, live_photo FROM jaarquiz WHERE id = ? AND join_code = ?", (QUIZ_ID, code))
+    rows = await db.execute_fetchall(
+        "SELECT live_state, live_photo FROM jaarquiz WHERE join_code = ? AND (expires_at IS NULL OR expires_at > ?)",
+        (code, _now()),
+    )
     if not rows or not rows[0]["live_photo"]:
         raise HTTPException(404, "photo_not_found")
     frame = json.loads(rows[0]["live_state"]).get("_presentation") or {}
@@ -628,4 +837,4 @@ async def quiz_results(code: str, db=Depends(db_dep)):
     quiz = await _quiz_by_code(db, code)
     if not quiz["revealed"]:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "not_revealed")
-    return compute_results(quiz["config"], await _responses(db))
+    return compute_results(quiz["config"], await _responses(db, quiz["id"]))
