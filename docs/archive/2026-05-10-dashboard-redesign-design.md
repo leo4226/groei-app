@@ -100,7 +100,7 @@ GET https://api.open-meteo.com/v1/forecast
   &forecast_days=7
 ```
 
-`lat`/`lon` come from the first outdoor map in the store (`maps.find(m => m.map_type === 'outdoor')`). Falls back to Leon's hardcoded coordinates (52.3715, 4.8499) if no outdoor map exists.
+`lat`/`lon` come from the first outdoor map in the store (`maps.find(m => m.map_type === 'outdoor')`). Falls back to hardcoded coordinates (52.3731, 4.8926) if no outdoor map exists.
 
 Card displays:
 - Large temperature + weather condition string (mapped from WMO code)

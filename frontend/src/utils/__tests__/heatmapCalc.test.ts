@@ -3,8 +3,8 @@ import { computeHeatmap } from '../heatmapCalc'
 
 // Amsterdam garden (same defaults the app uses). Small bounds keep the test
 // fast; no shadow casters means every cell is full-sun.
-const LAT = 52.3715
-const LON = 4.8499
+const LAT = 52.3731
+const LON = 4.8926
 const BOUNDS = { minX: 0, minY: 0, maxX: 46, maxY: 46 }
 const GRID = 0.46 // one cell per 46px (1m)
 

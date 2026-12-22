@@ -113,8 +113,8 @@ async def test_list_discoveries_enriches_species_names_facts_and_location(client
             "Jacobaea vulgaris",
             "https://cdn.test/discovery.jpg",
             "Near the canal",
-            52.3715,
-            4.8499,
+            52.3731,
+            4.8926,
             # A stored place also keeps the geocode backfill task inert in tests
             "Amsterdam",
             "NL",
@@ -132,8 +132,8 @@ async def test_list_discoveries_enriches_species_names_facts_and_location(client
     assert item["fun_fact_nl"] == "Rupsen van de sint-jacobsvlinder eten deze plant graag."
     assert item["fun_fact_en"] == "Cinnabar moth caterpillars love this plant."
     assert item["notes"] == "Near the canal"
-    assert item["location_lat"] == 52.3715
-    assert item["location_lon"] == 4.8499
+    assert item["location_lat"] == 52.3731
+    assert item["location_lon"] == 4.8926
     assert item["place_name"] == "Amsterdam"
     assert item["country_code"] == "NL"
 

@@ -13,7 +13,7 @@ def _forecast(*, stale: bool = False):
         "available": True,
         "stale": stale,
         "source_timestamp": "2026-07-16T09:00:00+00:00",
-        "location": {"lat": 52.3715, "lon": 4.8499},
+        "location": {"lat": 52.3731, "lon": 4.8926},
         "days": [
             {
                 "date": (TODAY + timedelta(days=offset)).isoformat(),
@@ -34,7 +34,7 @@ async def _seed_outlook_data(db):
     await db.executemany(
         "INSERT INTO maps (id, name, map_type, lat, lon, household_id) VALUES (?, ?, ?, ?, ?, ?)",
         [
-            (1, "Garden", "outdoor", 52.3715, 4.8499, 1),
+            (1, "Garden", "outdoor", 52.3731, 4.8926, 1),
             (2, "Living room", "indoor", None, None, 1),
             (3, "Garden without GPS", "outdoor", None, None, 1),
             (4, "Other garden", "outdoor", 51.9, 4.4, 2),
@@ -80,7 +80,7 @@ async def test_water_outlook_is_household_scoped_and_uses_explicit_indoor_proxy(
     payload = response.json()
     assert payload["generated_at"] == "2026-07-16"
     assert [item["map_id"] for item in payload["maps"]] == [1, 3, 2]
-    assert calls == [(52.3715, 4.8499)]
+    assert calls == [(52.3731, 4.8926)]
 
     maps = {item["map_id"]: item for item in payload["maps"]}
     assert maps[1]["temperature_source"] == "own_map"

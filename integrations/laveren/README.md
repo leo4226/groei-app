@@ -119,7 +119,7 @@ Errors carry a machine-readable `detail.code`. Branch on it, never on the text.
   "weather": {                         // null: no garden with a location, or no forecast at all
     "stale": false,                    // true = Open-Meteo is down; this is the last cached forecast
     "source_timestamp": "2026-11-01T09:00:00+00:00",
-    "location": { "lat": 52.3715, "lon": 4.8499 },
+    "location": { "lat": 52.3731, "lon": 4.8926 },
     "current": { "temperature_c": 6.5, "humidity_pct": 80, "weather_code": 61, "condition": "rain" },
     "days": [                          // today first, up to 5 days
       { "date": "2026-11-01", "min_c": 3.0, "max_c": 9.0, "precipitation_mm": 4.2,

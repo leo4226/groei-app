@@ -8,8 +8,8 @@ router = APIRouter(tags=["weather"])
 
 @router.get("/weather")
 async def get_weather(
-    lat: float = Query(default=52.3715, ge=-90, le=90),
-    lon: float = Query(default=4.8499, ge=-180, le=180),
+    lat: float = Query(default=52.3731, ge=-90, le=90),
+    lon: float = Query(default=4.8926, ge=-180, le=180),
     account=Depends(get_current_account),
 ):
     # Signed-in only: any coordinate is a fresh Open-Meteo call, so an open

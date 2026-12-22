@@ -502,8 +502,8 @@ export interface WeatherData {
   forecast: WeatherDay[]
 }
 
-const FALLBACK_LAT = 52.3715
-const FALLBACK_LON = 4.8499
+const FALLBACK_LAT = 52.3731
+const FALLBACK_LON = 4.8926
 
 export function useWeather(lat: number | null, lon: number | null): {
   weather: WeatherData | null

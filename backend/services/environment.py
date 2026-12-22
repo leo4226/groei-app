@@ -1,4 +1,4 @@
-"""Environment service — weather data for Leon's garden in Amsterdam.
+"""Environment service — weather data for Amsterdam (generic city-centre point).
 
 Public API:
     get_rain_data(db) -> dict   (14-day rainfall with 7-day and 14-day totals)
@@ -25,7 +25,7 @@ import httpx
 
 OPEN_METEO_URL = (
     "https://api.open-meteo.com/v1/forecast"
-    "?latitude=52.3715&longitude=4.8499"
+    "?latitude=52.3731&longitude=4.8926"
     "&daily=precipitation_sum"
     "&past_days=14&forecast_days=0"
     "&timezone=Europe%2FAmsterdam"
@@ -33,7 +33,7 @@ OPEN_METEO_URL = (
 
 OPEN_METEO_TEMP_URL = (
     "https://api.open-meteo.com/v1/forecast"
-    "?latitude=52.3715&longitude=4.8499"
+    "?latitude=52.3731&longitude=4.8926"
     "&daily=temperature_2m_max,temperature_2m_min"
     "&past_days=0&forecast_days=7"
     "&timezone=Europe%2FAmsterdam"

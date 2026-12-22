@@ -91,7 +91,7 @@ async def grow_here(req: GrowHereRequest, account = Depends(require_editor)):
 
     system = (
         "Je bent een tuinadviseur voor tuinen in Amsterdam, Nederland (52.37°N). "
-        "De tuin is oost-noordoost-gericht, met de huismuur aan de west-zuidwestzijde (langs de Hoofdweg, richting NNW–ZZO). "
+        "De tuin is oost-noordoost-gericht, met de huismuur aan de west-zuidwestzijde (langs de straat, richting NNW–ZZO). "
         "Reageer volledig in het Nederlands. "
         "Geef alleen geldige JSON terug, zonder markdown omheen."
     )

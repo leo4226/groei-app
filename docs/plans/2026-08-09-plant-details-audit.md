@@ -79,7 +79,7 @@ history → archive.
    "it rained 22 mm in 14 days, the soil is well watered" is hidden.
 
 4. **The weather is identical for every plant, every map, every household.**
-   `OPEN_METEO_URL` is hardcoded to 52.3715 / 4.8499 (`backend/services/environment.py:17–20`)
+   `OPEN_METEO_URL` is hardcoded to 52.3731 / 4.8926 (`backend/services/environment.py:17–20`)
    and both endpoints are unauthenticated and take no map/household
    (`backend/routers/plant_care.py:184–190`). The frontend hooks module-cache the
    result for the session, so it is one fetch — fine for Leon & Lisbeth, wrong the

@@ -1,7 +1,7 @@
 import SunCalc from 'suncalc'
 
-export const GARDEN_LAT = 52.3715
-export const GARDEN_LNG = 4.8499
+export const GARDEN_LAT = 52.3731
+export const GARDEN_LNG = 4.8926
 
 export interface SunPosition {
   azimuthDeg: number   // compass bearing: 0=N, 90=E, 180=S, 270=W

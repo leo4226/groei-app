@@ -125,7 +125,7 @@ Indoor maps only need a name and dimensions.
 
 ## Users
 
-JWT-based auth (`jose` library, `sub=account_id`). Accounts belong to one Household. Leon's garden: Amsterdam, 52.3715°N 4.8499°E.
+JWT-based auth (`jose` library, `sub=account_id`). Accounts belong to one Household. A real garden's coordinates live only in the database (`maps.lat`/`lon`). The repo is public: in code, tests and docs use the generic city-centre point 52.3731°N 4.8926°E, never a real address or location.
 
 - **Sessions end on a password change.** Tokens carry the account's `session_version` (claim `sv`, absent = 0); a reset or change bumps it and every older token gets 401. `/auth/change-password` returns a fresh token for the device that made the change.
 - **Deleting an account keeps the household's history.** Since migration 0080 every FK to `users`/`accounts` has a delete rule: history (`care_log.done_by`, garden logs, …) is set NULL and shown as "former member"; per-account rows (reset links, invites, games) cascade. Use `services/account_deletion.py`.

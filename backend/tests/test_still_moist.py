@@ -328,8 +328,8 @@ class _ForecastDb:
         if "FROM maps" in query:
             return [{
                 "id": 1, "map_type": "outdoor",
-                "lat": 52.3715 if self.has_coordinates else None,
-                "lon": 4.8499 if self.has_coordinates else None,
+                "lat": 52.3731 if self.has_coordinates else None,
+                "lon": 4.8926 if self.has_coordinates else None,
             }]
         return []
 
@@ -467,7 +467,7 @@ async def test_a_held_push_is_deferred_not_cancelled(monkeypatch):
                 return [wet, dry]
             if "FROM maps" in query:
                 return [{"id": 1, "map_type": "outdoor",
-                         "lat": 52.3715, "lon": 4.8499}]
+                         "lat": 52.3731, "lon": 4.8926}]
             if "FROM push_subscriptions WHERE" in query:
                 return [{"id": 7, "endpoint": "https://fcm.googleapis.com/fcm/send/x",
                          "p256dh": "k", "auth": "a"}]
@@ -537,7 +537,7 @@ async def test_a_real_soil_reading_survives_the_trip_from_open_meteo(monkeypatch
 
     weather_forecast.clear_forecast_cache()
     monkeypatch.setattr(weather_forecast.httpx, "AsyncClient", Client)
-    days = await weather_forecast.get_usable_forecast_days(52.3715, 4.8499)
+    days = await weather_forecast.get_usable_forecast_days(52.3731, 4.8926)
     weather_forecast.clear_forecast_cache()
 
     assert days[0]["soil_moisture_pct"] == pytest.approx(60.9)

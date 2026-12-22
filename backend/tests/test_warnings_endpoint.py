@@ -59,7 +59,7 @@ async def test_a_wet_week_reaches_the_plant_page_as_still_moist(
     today = local_today()
 
     async def fake_forecast(lat, lon):
-        assert (lat, lon) == (52.3715, 4.8499), "the household's own garden"
+        assert (lat, lon) == (52.3731, 4.8926), "the household's own garden"
         return [
             {
                 "date": (today - timedelta(days=offset)).isoformat(),
@@ -87,7 +87,7 @@ async def test_a_wet_week_reaches_the_plant_page_as_still_moist(
     )
     await seeded_db.execute(
         "INSERT INTO maps (id, map_type, household_id, lat, lon) "
-        "VALUES (2, 'outdoor', 1, 52.3715, 4.8499)"
+        "VALUES (2, 'outdoor', 1, 52.3731, 4.8926)"
     )
     await seeded_db.execute(
         """INSERT INTO plants (id, name, map_id, container_id, care_thresholds,

@@ -74,16 +74,16 @@ def reset_cache(monkeypatch):
 
 
 def test_cache_key_rounds_coordinates_but_keeps_maps_independent():
-    assert weather_forecast.forecast_cache_key(52.37154, 4.84994) == "52.3715:4.8499"
-    assert weather_forecast.forecast_cache_key(52.4012, 4.9123) != weather_forecast.forecast_cache_key(52.3715, 4.8499)
+    assert weather_forecast.forecast_cache_key(52.37314, 4.89264) == "52.3731:4.8926"
+    assert weather_forecast.forecast_cache_key(52.4012, 4.9123) != weather_forecast.forecast_cache_key(52.3731, 4.8926)
 
 
 @pytest.mark.asyncio
 async def test_fetches_history_forecast_precipitation_temperature_and_et0_per_map():
     now = datetime(2026, 7, 16, 10, tzinfo=timezone.utc)
 
-    first = await weather_forecast.get_map_forecast(52.3715, 4.8499, now=now)
-    cached = await weather_forecast.get_map_forecast(52.37151, 4.84991, now=now + timedelta(minutes=20))
+    first = await weather_forecast.get_map_forecast(52.3731, 4.8926, now=now)
+    cached = await weather_forecast.get_map_forecast(52.37311, 4.89261, now=now + timedelta(minutes=20))
     second_map = await weather_forecast.get_map_forecast(52.4012, 4.9123, now=now)
 
     assert len(FakeClient.calls) == 2
@@ -117,12 +117,12 @@ async def test_fetches_history_forecast_precipitation_temperature_and_et0_per_ma
 @pytest.mark.asyncio
 async def test_expired_entry_is_returned_as_stale_when_open_meteo_fails():
     now = datetime(2026, 7, 16, 10, tzinfo=timezone.utc)
-    fresh = await weather_forecast.get_map_forecast(52.3715, 4.8499, now=now)
+    fresh = await weather_forecast.get_map_forecast(52.3731, 4.8926, now=now)
     FakeClient.fail = True
 
     stale = await weather_forecast.get_map_forecast(
-        52.3715,
-        4.8499,
+        52.3731,
+        4.8926,
         now=now + weather_forecast.CACHE_TTL + timedelta(seconds=1),
     )
 
@@ -134,7 +134,7 @@ async def test_expired_entry_is_returned_as_stale_when_open_meteo_fails():
 async def test_no_cache_and_network_failure_returns_unavailable_shape():
     FakeClient.fail = True
 
-    result = await weather_forecast.get_map_forecast(52.3715, 4.8499)
+    result = await weather_forecast.get_map_forecast(52.3731, 4.8926)
 
     assert result["available"] is False
     assert result["days"] == []
@@ -145,7 +145,7 @@ async def test_missing_humidity_and_soil_fields_normalize_to_none():
     now = datetime(2026, 7, 16, 10, tzinfo=timezone.utc)
     FakeClient.omit_humidity_soil = True
 
-    result = await weather_forecast.get_map_forecast(52.3715, 4.8499, now=now)
+    result = await weather_forecast.get_map_forecast(52.3731, 4.8926, now=now)
 
     assert result["days"][1]["humidity_pct"] is None
     assert result["days"][1]["soil_moisture_pct"] is None

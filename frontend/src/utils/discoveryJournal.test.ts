@@ -18,8 +18,8 @@ const discovery: PlantDiscovery = {
   latin_name: 'Taraxacum officinale',
   thumbnail_url: 'https://cdn.test/field-journal/10.jpg',
   notes: 'Near the path',
-  location_lat: 52.3715,
-  location_lon: 4.8499,
+  location_lat: 52.3731,
+  location_lon: 4.8926,
   place_name: null,
   country_code: null,
   fun_fact_nl: 'Paardenbloemen zijn belangrijk voor vroege bestuivers.',
@@ -53,7 +53,7 @@ describe('discovery journal model', () => {
       image_url: 'https://cdn.test/field-journal/10.jpg',
       href: '/field-journal?discovery=10',
       fun_fact: 'Paardenbloemen zijn belangrijk voor vroege bestuivers.',
-      location: { lat: 52.3715, lon: 4.8499 },
+      location: { lat: 52.3731, lon: 4.8926 },
     })
   })
 

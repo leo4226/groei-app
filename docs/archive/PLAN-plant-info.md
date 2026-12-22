@@ -106,7 +106,7 @@ import httpx
 
 OPEN_METEO_URL = (
     "https://api.open-meteo.com/v1/forecast"
-    "?latitude=52.3715&longitude=4.8499"
+    "?latitude=52.3731&longitude=4.8926"
     "&daily=precipitation_sum"
     "&past_days=7"
     "&forecast_days=1"
@@ -326,8 +326,8 @@ When Perenual is queried, it matches on `scientific_name`. All plants in the Gro
 
 ```
 https://api.open-meteo.com/v1/forecast
-  ?latitude=52.3715
-  &longitude=4.8499
+  ?latitude=52.3731
+  &longitude=4.8926
   &daily=precipitation_sum
   &past_days=7
   &forecast_days=0

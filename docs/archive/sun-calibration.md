@@ -1,10 +1,10 @@
-# Sun Calibration — Hoofdweg 358 Garden
+# Sun Calibration — Garden
 
 ## Garden orientation
 
 | SVG edge | Compass bearing | Real-world feature |
 |----------|----------------|--------------------|
-| Left     | WNW ≈ 292°     | House / Hoofdweg   |
+| Left     | WNW ≈ 292°     | House / street     |
 | Right    | ESE ≈ 112°     | Back fence / Mercatorstraat |
 | Top      | NNE ≈ 22°      | Brick wall         |
 | Bottom   | SSW ≈ 202°     | Wooden fence       |

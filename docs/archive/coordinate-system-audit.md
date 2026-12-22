@@ -1,4 +1,4 @@
-# Coordinate System Audit — Hoofdweg 358 Garden App
+# Coordinate System Audit — Garden App
 
 **Date:** 2026-04-23  
 **Status:** Complete — no code was changed during this investigation.  

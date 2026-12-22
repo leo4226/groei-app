@@ -18,7 +18,7 @@ and ecologically valuable in the Limburg chalk hills can be out of place in an
 Amsterdam peat meadow. Streektuinen encodes exactly the *regional* nuance we're
 missing: which natives are the right natives **here**.
 
-Leon's garden (Amsterdam, 52.3715 N, 4.8499 E) falls under **Hollands en
+A garden in Amsterdam (52.3731 N, 4.8926 E) falls under **Hollands en
 Utrechts laagveengebied**. Today the app can't know that. This plan makes the
 app map any Dutch garden's GPS to its streek, then use the streek's curated
 species to (a) enrich recommendations with *streekeigen* advice and (b) add a
