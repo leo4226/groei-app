@@ -177,7 +177,7 @@ Add a small scale bar to the canvas (e.g. `|————| 2 m`) anchored to bott
 
 ## Visual Reference (from architectural drawings)
 
-From `Architectentekening_Aanbouw15.pdf` (Hoofdweg 358):
+From `Architectentekening_Aanbouw15.pdf`:
 - Outer house footprint: **6.0 m wide × 11.5 m deep**
 - Extension ("uitbouw"): **6.0 m wide × 2.5 m deep** (the glass-roof extension visible in photos)
 - Woonkamer: 35 m², Slaapkamer: 18.2 m², Badkamer: 3.3 m², Hal: 4.9 m²

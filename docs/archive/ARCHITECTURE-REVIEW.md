@@ -8,7 +8,7 @@ Generated 2026-05-07. Domain language from CONTEXT.md.
 
 **Files:** `backend/routers/plant_care.py`, `frontend/src/utils/gardenStructures.ts`, `frontend/src/hooks/useSunVisualization.ts`, `frontend/src/utils/shadowGeometry.ts`
 
-**Problem:** Amsterdam coordinates and Leon's garden geometry are hardcoded across 6+ files. Open-Meteo URLs contain literal `52.3715,4.8499`. Shadow casters are a flat list of polygons with no indirection. CLAUDE.md says this is a "known limitation" but there is no seam where a second garden could be swapped in.
+**Problem:** Amsterdam coordinates and Leon's garden geometry are hardcoded across 6+ files. Open-Meteo URLs contain literal `52.3731,4.8926`. Shadow casters are a flat list of polygons with no indirection. CLAUDE.md says this is a "known limitation" but there is no seam where a second garden could be swapped in.
 
 **Solution:** Introduce a `GardenConfig` module behind which lat/lon/bearing/shadow-casters live, keyed by map. On the backend, make weather endpoints accept lat/lon from the caller instead of hardcoding. On the frontend, turn `useSunVisualization`'s hardcoded imports into parameters.
 

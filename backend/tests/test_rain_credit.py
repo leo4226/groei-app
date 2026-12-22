@@ -98,7 +98,7 @@ def test_no_weather_means_no_credit():
 class _Db:
     """Two gardens by default, so the per-map path is the one under test."""
 
-    AMSTERDAM = (52.3715, 4.8499)
+    AMSTERDAM = (52.3731, 4.8926)
     GRONINGEN = (53.2194, 6.5665)
 
     def __init__(self, rows, *, coordinates=True):

@@ -6,7 +6,7 @@
 
 ## Context
 
-- **Garden location:** 52.3715°N, 4.8499°E (Amsterdam, Hoofdweg 358)
+- **Garden location:** 52.3731°N, 4.8926°E (central Amsterdam, example)
 - **Garden orientation:** Garden faces **east** (slight tilt toward northeast). The house wall is to the west. The back fence is to the east.
 - **Garden dimensions:** ~6m wide × ~14.9m deep (from architect drawings)
 - **Key shadow casters:** House/extension wall (west), skylight roof extension (northwest corner), large tree (center-back area), shed (northeast), left fence (north), right fence (south)
@@ -87,8 +87,8 @@ Use the existing suncalc library or implement the core math directly. The azimut
 
 **Garden constants (hardcode these):**
 ```ts
-export const GARDEN_LAT = 52.3715;
-export const GARDEN_LNG = 4.8499;
+export const GARDEN_LAT = 52.3731;
+export const GARDEN_LNG = 4.8926;
 ```
 
 ---
@@ -341,7 +341,7 @@ Read PLAN-sun-position.md.
 
 We're adding a Sun Position & Shadow Overlay feature to the existing Groei garden app.
 
-The garden faces east (house wall is west, back fence is east) at 52.3715°N, 4.8499°E.
+The garden faces east (house wall is west, back fence is east) at 52.3731°N, 4.8926°E.
 
 Start with Steps 1–3:
 1. Install suncalc (or inline the algorithm in utils/sunCalc.ts)

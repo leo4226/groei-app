@@ -49,7 +49,7 @@ FORECAST = {
     "available": True,
     "stale": False,
     "source_timestamp": "2026-11-01T09:00:00+00:00",
-    "location": {"lat": 52.3715, "lon": 4.8499},
+    "location": {"lat": 52.3731, "lon": 4.8926},
     "current": {"temperature_2m": 6.5, "relative_humidity_2m": 80, "weather_code": 61},
     "daily": {
         "time": ["2026-11-01", "2026-11-02", "2026-11-03", "2026-11-04"],
@@ -98,7 +98,7 @@ async def household(seeded_db):
             VALUES (2, 2, 'other@example.com', 'Other', 'x', 'owner');
         INSERT INTO users (id, name, household_id, account_id) VALUES (10, 'Lisbeth', 1, 1);
         INSERT INTO maps (id, name, map_type, household_id, slug, lat, lon, viewbox, canvas_data)
-            VALUES (4, 'Tuin', 'outdoor', 1, 'tuin', 52.3715, 4.8499, '0 0 460 230',
+            VALUES (4, 'Tuin', 'outdoor', 1, 'tuin', 52.3731, 4.8926, '0 0 460 230',
                     '{{"zones":[{{"type":"lawn","x":0,"y":0,"width":460,"height":230}},{{"type":"bogus","x":"<script>","y":1,"width":10,"height":10}}]}}'),
                    (5, 'Kamer', 'indoor', 1, 'kamer', NULL, NULL, '0 0 300 200', NULL),
                    (9, 'Elsewhere', 'outdoor', 2, 'x', NULL, NULL, '0 0 10 10', NULL);

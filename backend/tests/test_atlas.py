@@ -74,8 +74,8 @@ async def _seed_map(
     photos_public: int = 0,
     place_name: str | None = "Amsterdam",
     country_code: str | None = "NL",
-    lat: float | None = 52.3715,
-    lon: float | None = 4.8499,
+    lat: float | None = 52.3731,
+    lon: float | None = 4.8926,
     streek_slug: str | None = None,
     thumbnail_file: str | None = None,
 ):
@@ -133,7 +133,7 @@ async def test_public_list_only_shows_opt_in_gardens(atlas_db, client):
 @pytest.mark.asyncio
 async def test_public_list_is_anonymous_and_gps_rounded(atlas_db, client):
     await _seed_map(atlas_db, map_id=1, name="Public Garden", slug="public-garden",
-                    is_public=1, lat=52.37156, lon=4.84991)
+                    is_public=1, lat=52.37316, lon=4.89261)
     await atlas_db.commit()
 
     resp = await client.get("/api/atlas/gardens")
@@ -142,7 +142,7 @@ async def test_public_list_is_anonymous_and_gps_rounded(atlas_db, client):
     for forbidden in ("id", "household_id", "email", "account", "lat", "lon"):
         assert forbidden not in garden, f"leaked field: {forbidden}"
     assert garden["approx_lat"] == 52.37
-    assert garden["approx_lon"] == 4.85
+    assert garden["approx_lon"] == 4.89
     assert garden["city"] == "Amsterdam"
 
 

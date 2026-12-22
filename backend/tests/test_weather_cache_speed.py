@@ -125,12 +125,12 @@ async def test_a_failed_fetch_is_not_retried_by_every_request():
 @pytest.mark.asyncio
 async def test_forecast_is_renewed_before_it_expires_without_waiting():
     now = datetime.now(timezone.utc)
-    first = await weather_forecast.get_map_forecast(52.3715, 4.8499, now=now)
+    first = await weather_forecast.get_map_forecast(52.3731, 4.8926, now=now)
     FakeClient.delay = 0.5
 
     later = now + weather_forecast.REFRESH_AHEAD + timedelta(minutes=1)
     started = asyncio.get_running_loop().time()
-    served = await weather_forecast.get_map_forecast(52.3715, 4.8499, now=later)
+    served = await weather_forecast.get_map_forecast(52.3731, 4.8926, now=later)
     waited = asyncio.get_running_loop().time() - started
 
     assert served is first
@@ -142,11 +142,11 @@ async def test_forecast_is_renewed_before_it_expires_without_waiting():
 @pytest.mark.asyncio
 async def test_expired_forecast_is_not_served_as_fresh():
     now = datetime.now(timezone.utc)
-    await weather_forecast.get_map_forecast(52.3715, 4.8499, now=now)
+    await weather_forecast.get_map_forecast(52.3731, 4.8926, now=now)
     FakeClient.fail = True
 
     expired = now + weather_forecast.CACHE_TTL + timedelta(seconds=1)
-    result = await weather_forecast.get_map_forecast(52.3715, 4.8499, now=expired)
+    result = await weather_forecast.get_map_forecast(52.3731, 4.8926, now=expired)
 
     # get_usable_forecast_days turns a stale forecast into "no evidence".
     assert result["stale"] is True
