@@ -123,10 +123,10 @@ async def test_build_garden_context_guides_stekkie_to_use_deterministic_biodiver
 ):
     await _prepare_biodiversity_db(seeded_db)
 
-    async def fake_temp_data(db):
+    async def fake_temp_data(db, location=None):
         return {'days': [], 'avg_max_7day': 22.0, 'assessment': 'warm'}
 
-    async def fake_rain_data(db):
+    async def fake_rain_data(db, location=None):
         return {'days': [], 'total_7day_mm': 8.0, 'total_14day_mm': 12.0, 'assessment': 'normal'}
 
     monkeypatch.setattr(chat_router, 'get_temp_data', fake_temp_data)

@@ -92,7 +92,7 @@ async def _active_heat_water_rows(db) -> list[dict]:
 
 @pytest.mark.asyncio
 async def test_get_cached_weather_uses_today_not_last_forecast_day(monkeypatch):
-    async def fake_temp_data(db=None):
+    async def fake_temp_data(db=None, location=None):
         # Heatwave today (34), mild rest of the week. The old days[-1] pick
         # used to report 22 and anchor tasks six days out.
         return _forecast(34, 30, 28, 26, 24, 22, 20)
@@ -112,7 +112,7 @@ async def test_get_cached_weather_uses_today_not_last_forecast_day(monkeypatch):
 async def test_sync_creates_heat_water_rows_for_outdoor_and_indoor(
     watered_db, monkeypatch,
 ):
-    async def fake_temp_data(db=None):
+    async def fake_temp_data(db=None, location=None):
         return _forecast(31, 29, 28, 26, 24, 22, 20)
 
     monkeypatch.setattr(env, "get_temp_data", fake_temp_data)
@@ -135,7 +135,7 @@ async def test_sync_creates_heat_water_rows_for_outdoor_and_indoor(
 
 @pytest.mark.asyncio
 async def test_sync_skips_when_below_threshold(watered_db, monkeypatch):
-    async def fake_temp_data(db=None):
+    async def fake_temp_data(db=None, location=None):
         return _forecast(28, 29, 28, 26, 24, 22, 20)
 
     monkeypatch.setattr(env, "get_temp_data", fake_temp_data)
@@ -147,7 +147,7 @@ async def test_sync_skips_when_below_threshold(watered_db, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_sync_picks_nearest_qualifying_day(watered_db, monkeypatch):
-    async def fake_temp_data(db=None):
+    async def fake_temp_data(db=None, location=None):
         # Heat starts in two days; the moment lands on that day, not today.
         return _forecast(28, 29, 31, 30, 26, 24, 22)
 
@@ -183,7 +183,7 @@ async def test_sync_skips_regular_watering_day_and_recently_watered(seeded_db, m
     )
     await seeded_db.commit()
 
-    async def fake_temp_data(db=None):
+    async def fake_temp_data(db=None, location=None):
         return _forecast(31, 29, 28, 26, 24, 22, 20)
 
     monkeypatch.setattr(env, "get_temp_data", fake_temp_data)
@@ -195,7 +195,7 @@ async def test_sync_skips_regular_watering_day_and_recently_watered(seeded_db, m
 
 @pytest.mark.asyncio
 async def test_sync_keeps_one_active_row_per_plant(watered_db, monkeypatch):
-    async def fake_temp_data(db=None):
+    async def fake_temp_data(db=None, location=None):
         return _forecast(31, 29, 28, 26, 24, 22, 20)
 
     monkeypatch.setattr(env, "get_temp_data", fake_temp_data)
@@ -211,10 +211,10 @@ async def test_sync_keeps_one_active_row_per_plant(watered_db, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_sync_deactivates_rows_when_forecast_cools(watered_db, monkeypatch):
-    async def hot_temp_data(db=None):
+    async def hot_temp_data(db=None, location=None):
         return _forecast(31, 29, 28, 26, 24, 22, 20)
 
-    async def cool_temp_data(db=None):
+    async def cool_temp_data(db=None, location=None):
         return _forecast(24, 26, 25, 22, 20, 18, 16)
 
     monkeypatch.setattr(env, "get_temp_data", hot_temp_data)
@@ -234,7 +234,7 @@ async def test_sync_deactivates_rows_when_forecast_cools(watered_db, monkeypatch
 async def test_sync_cleans_up_when_regular_water_schedule_removed(
     watered_db, monkeypatch,
 ):
-    async def fake_temp_data(db=None):
+    async def fake_temp_data(db=None, location=None):
         return _forecast(31, 29, 28, 26, 24, 22, 20)
 
     monkeypatch.setattr(env, "get_temp_data", fake_temp_data)
@@ -267,7 +267,7 @@ async def test_sync_skips_plants_without_regular_water(seeded_db, monkeypatch):
     )
     await seeded_db.commit()
 
-    async def fake_temp_data(db=None):
+    async def fake_temp_data(db=None, location=None):
         return _forecast(31, 29, 28, 26, 24, 22, 20)
 
     monkeypatch.setattr(env, "get_temp_data", fake_temp_data)
@@ -284,7 +284,7 @@ async def test_sync_skips_plants_without_regular_water(seeded_db, monkeypatch):
 async def test_calendar_groups_heat_water_into_one_event_per_map(
     watered_db, client, auth_header, monkeypatch,
 ):
-    async def fake_temp_data(db=None):
+    async def fake_temp_data(db=None, location=None):
         return _forecast(31, 29, 28, 26, 24, 22, 20)
 
     monkeypatch.setattr(env, "get_temp_data", fake_temp_data)
@@ -328,7 +328,7 @@ async def test_calendar_heat_water_never_merges_with_regular_water(
     )
     await watered_db.commit()
 
-    async def fake_temp_data(db=None):
+    async def fake_temp_data(db=None, location=None):
         return _forecast(31, 29, 28, 26, 24, 22, 20)
 
     monkeypatch.setattr(env, "get_temp_data", fake_temp_data)
@@ -358,7 +358,7 @@ async def test_calendar_heat_water_never_merges_with_regular_water(
 async def test_ics_feed_includes_heat_water_by_default(
     watered_db, client, auth_header, monkeypatch,
 ):
-    async def fake_temp_data(db=None):
+    async def fake_temp_data(db=None, location=None):
         return _forecast(31, 29, 28, 26, 24, 22, 20)
 
     monkeypatch.setattr(env, "get_temp_data", fake_temp_data)
@@ -392,7 +392,7 @@ async def test_ics_feed_includes_heat_water_by_default(
 async def test_ics_feed_respects_include_context_for_other_weather(
     watered_db, client, auth_header, monkeypatch,
 ):
-    async def fake_temp_data(db=None):
+    async def fake_temp_data(db=None, location=None):
         return _forecast(31, 29, 28, 26, 24, 22, 20)
 
     monkeypatch.setattr(env, "get_temp_data", fake_temp_data)

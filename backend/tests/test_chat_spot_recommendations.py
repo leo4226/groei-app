@@ -51,11 +51,11 @@ async def _prepare_spot_db(seeded_db):
     await seeded_db.commit()
 
 
-async def _fake_temp_data(db):
+async def _fake_temp_data(db, location=None):
     return {'days': [], 'avg_max_7day': 22.0, 'assessment': 'warm'}
 
 
-async def _fake_rain_data(db):
+async def _fake_rain_data(db, location=None):
     return {'days': [], 'total_7day_mm': 8.0, 'total_14day_mm': 12.0, 'assessment': 'normal'}
 
 

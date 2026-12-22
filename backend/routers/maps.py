@@ -12,7 +12,7 @@ from database import db_dep
 from services.db_transactions import database_transaction
 from auth import get_current_account, require_editor
 from models import MapOut, MapDetailOut, MapPlantOut, MapObjectOut, MapItemsOut, MapCreate, MapUpdate, GardenSuggestionsOut, PlantRecommendationOut
-from services.environment import get_rain_data, get_temp_data
+from services.environment import get_rain_data, get_temp_data, household_location
 from services.weather_forecast import get_usable_forecast_days
 from services.garden_log import get_last_garden_watered, get_last_garden_fertilized
 from services.svg_renderer import render_canvas_data, render_thumbnail
@@ -36,8 +36,12 @@ async def _care_context(db, household_id: int, lat, lon) -> dict:
     reads use this request's connection: called without one they each
     borrowed a second connection from the pool.
     """
+    if lat is not None and lon is not None:
+        location = (float(lat), float(lon))
+    else:
+        location = await household_location(db, household_id)
     temp_data, rain_data, forecast_days = await asyncio.gather(
-        get_temp_data(), get_rain_data(), get_usable_forecast_days(lat, lon),
+        get_temp_data(location=location), get_rain_data(location=location), get_usable_forecast_days(lat, lon),
     )
     return {
         "temp_data": temp_data,

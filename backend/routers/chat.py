@@ -13,7 +13,7 @@ from services.identity import find_caller_user_id
 from services.rate_limit import account_rate_limit
 from care_types import STEKKIE_ACTIONABLE_CARE_TYPES
 from database import db_dep
-from services.environment import get_rain_data, get_temp_data
+from services.environment import get_rain_data, get_temp_data, household_location
 from services.care_task_service import classify_care_tasks, fetch_household_schedule_rows
 from services.garden_biodiversity import compute_for_map
 from services.plant_suggestions import bucket_for, fit_grade, recommend_for_garden, recommend_for_spot
@@ -1043,15 +1043,20 @@ async def _fetch_biodiversity_context(db, household_id: int, map_slug: str | Non
     return prose
 
 
-async def _fetch_weather_packet(db) -> dict[str, Any]:
+async def _fetch_weather_packet(db, household_id: int) -> dict[str, Any]:
     """Fetch weather context defensively; Stekkie should still work if weather fails."""
     try:
-        temp = await get_temp_data(db)
+        location = await household_location(db, household_id)
+    except Exception:
+        logger.warning("Garden location lookup failed for Stekkie context")
+        location = None
+    try:
+        temp = await get_temp_data(db, location=location)
     except Exception:
         logger.warning("Weather temp data fetch failed for Stekkie context")
         temp = {"days": [], "avg_max_7day": 0.0, "assessment": "unknown"}
     try:
-        rain = await get_rain_data(db)
+        rain = await get_rain_data(db, location=location)
     except Exception:
         logger.warning("Weather rain data fetch failed for Stekkie context")
         rain = {"days": [], "total_7day_mm": 0.0, "total_14day_mm": 0.0, "assessment": "unknown"}
@@ -1113,7 +1118,7 @@ async def _build_garden_context(
         active_user_id=active_user_id,
         requested_language=requested_language,
     )
-    weather = await _fetch_weather_packet(db)
+    weather = await _fetch_weather_packet(db, household_id)
     maps, maps_ctx = await _fetch_maps_packet(db, household_id)
     plants, plants_ctx, context_summary = await _fetch_plants_packet(
         db,

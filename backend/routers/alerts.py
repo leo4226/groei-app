@@ -13,7 +13,7 @@ from fastapi import APIRouter, HTTPException, Depends
 
 from database import db_dep
 from auth import get_current_account
-from services.environment import get_rain_data, get_temp_data
+from services.environment import get_rain_data, get_temp_data, household_location
 from services.garden_log import get_last_garden_watered
 from services.warnings import compute_plant_warnings
 from services.local_time import local_today
@@ -36,8 +36,9 @@ def _warning_to_legacy_alert(warning):
 
 
 async def _warning_weather(db, household_id: int) -> dict:
-    temp_data = await get_temp_data(db)
-    rain_data = await get_rain_data(db)
+    location = await household_location(db, household_id)
+    temp_data = await get_temp_data(db, location=location)
+    rain_data = await get_rain_data(db, location=location)
     last_watered = await get_last_garden_watered(household_id)
     # The daily rows, not just the garden-wide totals: without them
     # `compute_plant_warnings` cannot tell whether a due plant is still wet, and

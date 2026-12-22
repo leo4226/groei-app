@@ -24,10 +24,10 @@ async def _prepare_chat_db(seeded_db):
 
 
 def _patch_stekkie_dependencies(monkeypatch, captured):
-    async def fake_temp_data(db):
+    async def fake_temp_data(db, location=None):
         return {"days": [], "avg_max_7day": 22.0, "assessment": "warm"}
 
-    async def fake_rain_data(db):
+    async def fake_rain_data(db, location=None):
         return {"days": [], "total_7day_mm": 12.0, "total_14day_mm": 24.0, "assessment": "normal"}
 
     async def fake_biodiversity_packet(db, household_id, map_slug=None):
