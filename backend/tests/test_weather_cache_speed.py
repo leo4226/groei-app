@@ -89,7 +89,7 @@ async def test_concurrent_cold_callers_share_one_fetch():
 @pytest.mark.asyncio
 async def test_old_reading_is_served_at_once_and_renewed_behind_the_scenes():
     first = await environment.get_rain_data()
-    environment._rain_cache["fetched_at"] -= environment.CACHE_TTL + timedelta(minutes=30)
+    environment._hot[environment.RAIN_CACHE_KEY]["fetched_at"] -= environment.CACHE_TTL + timedelta(minutes=30)
     FakeClient.delay = 0.5
 
     started = asyncio.get_running_loop().time()
@@ -100,7 +100,7 @@ async def test_old_reading_is_served_at_once_and_renewed_behind_the_scenes():
     assert waited < 0.1
     await _settle()
     assert len(FakeClient.calls) == 2
-    assert datetime.now(timezone.utc) - environment._rain_cache["fetched_at"] < timedelta(seconds=5)
+    assert datetime.now(timezone.utc) - environment._hot[environment.RAIN_CACHE_KEY]["fetched_at"] < timedelta(seconds=5)
 
 
 @pytest.mark.asyncio
@@ -115,7 +115,7 @@ async def test_a_failed_fetch_is_not_retried_by_every_request():
     assert len(FakeClient.calls) == 1
 
     # After the backoff the next request tries again.
-    environment._last_failure["rain"] -= environment.FAILURE_BACKOFF
+    environment._last_failure[environment.RAIN_CACHE_KEY] -= environment.FAILURE_BACKOFF
     FakeClient.fail = False
     recovered = await environment.get_rain_data()
     assert recovered["total_14day_mm"] == 3.0
@@ -151,3 +151,46 @@ async def test_expired_forecast_is_not_served_as_fresh():
     # get_usable_forecast_days turns a stale forecast into "no evidence".
     assert result["stale"] is True
     assert result["days"]
+
+
+@pytest.mark.asyncio
+async def test_each_garden_gets_weather_for_its_own_coordinates():
+    await environment.get_rain_data(location=(51.0, 5.0))
+    await environment.get_rain_data(location=(53.0, 6.0))
+    await environment.get_rain_data(location=(51.0, 5.0))
+    await environment.get_rain_data()
+
+    assert len(FakeClient.calls) == 3
+    assert "latitude=51.0&longitude=5.0&" in FakeClient.calls[0]
+    assert "latitude=53.0&longitude=6.0&" in FakeClient.calls[1]
+    assert "latitude=52.3731&longitude=4.8926&" in FakeClient.calls[2]
+
+
+@pytest.mark.asyncio
+async def test_rain_context_uses_the_signed_in_garden(client, seeded_db, auth_header):
+    # The shared test schema has neither map coordinates nor the weather cache.
+    await seeded_db.execute("DROP TABLE IF EXISTS maps")
+    await seeded_db.execute(
+        "CREATE TABLE maps "
+        "(id INTEGER PRIMARY KEY, map_type TEXT, household_id INTEGER, lat REAL, lon REAL)"
+    )
+    await seeded_db.execute("INSERT INTO maps VALUES (1, 'indoor', 1, 50.0, 4.0)")
+    await seeded_db.execute("INSERT INTO maps VALUES (2, 'outdoor', 1, 51.0, 5.0)")
+    await seeded_db.execute("INSERT INTO maps VALUES (3, 'outdoor', 2, 53.0, 6.0)")
+    await seeded_db.execute(
+        "CREATE TABLE IF NOT EXISTS weather_cache "
+        "(cache_key TEXT PRIMARY KEY, data_json TEXT, fetched_at TEXT)"
+    )
+    await seeded_db.commit()
+
+    assert (await client.get("/api/garden/rain-context", headers=auth_header)).status_code == 200
+    assert "latitude=51.0&longitude=5.0&" in FakeClient.calls[-1]
+
+    # The demo and older app versions send no token, and get the generic point.
+    for headers in ({}, {"Authorization": "Bearer nonsense"}):
+        environment.clear_environment_cache()
+        await seeded_db.execute("DELETE FROM weather_cache")
+        await seeded_db.commit()
+        response = await client.get("/api/garden/rain-context", headers=headers)
+        assert response.status_code == 200
+        assert "latitude=52.3731&longitude=4.8926&" in FakeClient.calls[-1]

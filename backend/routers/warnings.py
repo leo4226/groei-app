@@ -223,11 +223,12 @@ async def _fetch_weather_safely(db=None, household_id: int | None = None) -> dic
     `compute_plant_warnings`. Returns None when every source is empty, so the
     endpoint keeps working offline or with an unavailable weather cache.
     """
-    from services.environment import get_rain_data, get_temp_data
+    from services.environment import get_rain_data, get_temp_data, household_location
     from services.garden_log import get_last_garden_watered
 
-    temp_data = await _or_none("temp", household_id, get_temp_data(db))
-    rain_data = await _or_none("rain", household_id, get_rain_data(db))
+    location = await _or_none("location", household_id, household_location(db, household_id))
+    temp_data = await _or_none("temp", household_id, get_temp_data(db, location=location))
+    rain_data = await _or_none("rain", household_id, get_rain_data(db, location=location))
     last_watered = (
         await _or_none("last_watered", household_id, get_last_garden_watered(household_id, db))
         if household_id is not None else None

@@ -44,10 +44,10 @@ async def test_chat_proxy_sends_bounded_structured_garden_context(
     )
     await seeded_db.commit()
 
-    async def fake_temp_data(db):
+    async def fake_temp_data(db, location=None):
         return {"days": [], "avg_max_7day": 22.0, "assessment": "warm"}
 
-    async def fake_rain_data(db):
+    async def fake_rain_data(db, location=None):
         return {"days": [], "total_7day_mm": 2.0, "total_14day_mm": 4.0, "assessment": "very_dry"}
 
     monkeypatch.setattr(chat_router, "get_temp_data", fake_temp_data)
@@ -148,10 +148,10 @@ async def test_chat_proxy_prefers_requested_language_over_profile(
     )
     await seeded_db.commit()
 
-    async def fake_temp_data(db):
+    async def fake_temp_data(db, location=None):
         return {"days": [], "avg_max_7day": 0.0, "assessment": "unknown"}
 
-    async def fake_rain_data(db):
+    async def fake_rain_data(db, location=None):
         return {"days": [], "total_7day_mm": 0.0, "total_14day_mm": 0.0, "assessment": "unknown"}
 
     async def fake_biodiversity_packet(db, household_id, map_slug=None):
@@ -229,10 +229,10 @@ async def test_chat_context_prioritizes_focused_plant_and_marks_truncation(
     )
     await seeded_db.commit()
 
-    async def fake_temp_data(db):
+    async def fake_temp_data(db, location=None):
         return {"days": [], "avg_max_7day": 0.0, "assessment": "unknown"}
 
-    async def fake_rain_data(db):
+    async def fake_rain_data(db, location=None):
         return {"days": [], "total_7day_mm": 0.0, "total_14day_mm": 0.0, "assessment": "unknown"}
 
     async def fake_biodiversity_packet(db, household_id, map_slug=None):

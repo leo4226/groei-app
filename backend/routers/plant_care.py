@@ -15,11 +15,12 @@ from datetime import date
 
 import httpx
 from fastapi import APIRouter, HTTPException, Depends, Query
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
 from database import db_dep
-from auth import get_current_account, require_editor
-from services.environment import get_rain_data, get_temp_data
+from auth import get_current_account, get_current_account_from_token, require_editor
+from services.environment import get_rain_data, get_temp_data, household_location
 from services.species_knowledge import get_species_knowledge
 from services.garden_log import (
     get_last_garden_watered,
@@ -183,14 +184,32 @@ async def get_recommendations(
 
 # ── Environment context endpoints ────────────────────────────────────────────
 
+_optional_bearer = HTTPBearer(auto_error=False)
+
+
+async def _garden_location(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_optional_bearer),
+    db = Depends(db_dep),
+):
+    """The signed-in household's garden. Visitors (the demo) and app versions
+    that send no token get None: the generic city-centre weather."""
+    if credentials is None:
+        return None
+    try:
+        account = await get_current_account_from_token(credentials.credentials, db)
+    except HTTPException:
+        return None
+    return await household_location(db, account["household_id"])
+
+
 @router.get("/garden/rain-context")
-async def get_rain_context(db = Depends(db_dep)):
-    return await get_rain_data(db=db)
+async def get_rain_context(db = Depends(db_dep), location = Depends(_garden_location)):
+    return await get_rain_data(db=db, location=location)
 
 
 @router.get("/garden/temperature-context")
-async def get_temperature_context(db = Depends(db_dep)):
-    return await get_temp_data(db=db)
+async def get_temperature_context(db = Depends(db_dep), location = Depends(_garden_location)):
+    return await get_temp_data(db=db, location=location)
 
 
 # ── Garden water log ─────────────────────────────────────────────────────────
@@ -226,9 +245,9 @@ async def latest_garden_watering(db = Depends(db_dep), account = Depends(get_cur
 
 @router.get("/garden/water-status")
 async def get_garden_water_status(db = Depends(db_dep), account = Depends(get_current_account)):
-    """Garden-wide water status from 14-day Amsterdam rainfall vs. seasonal ET budget."""
+    """Garden-wide water status from 14-day rainfall at the garden vs. seasonal ET budget."""
     household_id = account["household_id"]
-    rain         = await get_rain_data(db=db)
+    rain         = await get_rain_data(db=db, location=await household_location(db, household_id))
     last_watered = await get_last_garden_watered(household_id)
     total_14d    = rain.get("total_14day_mm", 0)
     total_7d     = rain.get("total_7day_mm", 0)

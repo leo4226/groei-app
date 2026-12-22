@@ -55,7 +55,7 @@ function buildUrl(path: string, params?: Record<string, string>) {
   return BASE + path + (params ? '?' + new URLSearchParams(params) : '')
 }
 
-function authHeaders(): Record<string, string> {
+export function authHeaders(): Record<string, string> {
   const token = localStorage.getItem('floreren-token')
   return token ? { Authorization: `Bearer ${token}` } : {}
 }

@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { authHeaders } from '../api/client'
 
 export interface RainDay {
   date: string
@@ -37,7 +38,7 @@ export function useRainContext() {
 
     if (!_fetchPromise) {
       const apiBase = import.meta.env.VITE_API_BASE_URL ?? '/api'
-      _fetchPromise = fetch(`${apiBase}/garden/rain-context`)
+      _fetchPromise = fetch(`${apiBase}/garden/rain-context`, { headers: authHeaders() })
         .then((r) => {
           if (!r.ok) throw new Error('Failed to load rain data')
           return r.json() as Promise<RainContext>

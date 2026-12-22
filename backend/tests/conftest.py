@@ -353,7 +353,7 @@ def _neutral_weather(monkeypatch):
         for offset, day in enumerate(_NEUTRAL_TEMP_DAYS)
     ]
 
-    async def _fake_get_temp_data(db=None):
+    async def _fake_get_temp_data(db=None, location=None):
         return {"days": days}
 
     monkeypatch.setattr(
