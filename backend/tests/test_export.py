@@ -10,8 +10,6 @@ EXTRA_SCHEMA = """
     ALTER TABLE maps ADD COLUMN scale_info TEXT;
     ALTER TABLE maps ADD COLUMN sort_order INTEGER DEFAULT 0;
     ALTER TABLE maps ADD COLUMN created_at TEXT;
-    ALTER TABLE maps ADD COLUMN lat REAL;
-    ALTER TABLE maps ADD COLUMN lon REAL;
     ALTER TABLE maps ADD COLUMN bearing REAL;
     ALTER TABLE maps ADD COLUMN thumbnail_file TEXT;
 

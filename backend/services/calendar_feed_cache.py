@@ -6,6 +6,11 @@ calendar, including the weather-sync write transaction. A hit here is served
 without touching the database at all, which is why the cache is keyed by the
 link's token hash rather than looked up after a token check.
 
+Any successful write by a household member drops that household's feeds (see
+`FeedInvalidationMiddleware` in main.py), so a poll right after a watering no
+longer shows it as open. Changes made by the cron or a background job, and the
+weather, show up when the TTL runs out.
+
 Revoking, regenerating, editing a subscription or deleting its account clears
 that account's entries in this process at once. Another Fly machine keeps its
 own copy until the TTL runs out, so a revoked link can keep serving the old
@@ -25,6 +30,7 @@ FEED_CACHE_MAX_ENTRIES = 256
 class CachedFeed:
     payload: bytes
     account_id: int
+    household_id: int
     day: date
     expires_at: float
 
@@ -57,6 +63,7 @@ def store_feed(
     payload: bytes,
     *,
     account_id: int,
+    household_id: int,
     today: date,
     generation: int,
 ) -> None:
@@ -68,6 +75,7 @@ def store_feed(
     _entries[token_hash] = CachedFeed(
         payload=payload,
         account_id=account_id,
+        household_id=household_id,
         day=today,
         expires_at=time.monotonic() + FEED_CACHE_TTL_S,
     )
@@ -78,6 +86,14 @@ def forget_account_feeds(account_id: int) -> None:
     global _generation
     _generation += 1
     for token_hash in [key for key, entry in _entries.items() if entry.account_id == account_id]:
+        _entries.pop(token_hash, None)
+
+
+def forget_household_feeds(household_id: int) -> None:
+    """Drop the feeds of everyone in a household after its data changed."""
+    global _generation
+    _generation += 1
+    for token_hash in [key for key, entry in _entries.items() if entry.household_id == household_id]:
         _entries.pop(token_hash, None)
 
 

@@ -532,7 +532,7 @@ def test_cached_feed_expires_after_the_ttl(monkeypatch):
     monkeypatch.setattr(calendar_feed_cache.time, "monotonic", lambda: now[0])
     today = date(2026, 10, 5)
     calendar_feed_cache.store_feed(
-        "hash", b"ics", account_id=1, today=today,
+        "hash", b"ics", account_id=1, household_id=1, today=today,
         generation=calendar_feed_cache.cache_generation(),
     )
 
@@ -548,7 +548,7 @@ def test_feed_built_across_a_revocation_is_not_cached():
     # The link is revoked while this feed was still being built.
     calendar_feed_cache.forget_account_feeds(1)
     calendar_feed_cache.store_feed(
-        "hash", b"ics", account_id=1, today=today, generation=generation,
+        "hash", b"ics", account_id=1, household_id=1, today=today, generation=generation,
     )
 
     assert calendar_feed_cache.get_cached_feed("hash", today=today) is None
@@ -558,7 +558,7 @@ def test_feed_cache_is_bounded():
     today = date(2026, 10, 5)
     for index in range(calendar_feed_cache.FEED_CACHE_MAX_ENTRIES + 5):
         calendar_feed_cache.store_feed(
-            f"hash-{index}", b"ics", account_id=index, today=today,
+            f"hash-{index}", b"ics", account_id=index, household_id=index, today=today,
             generation=calendar_feed_cache.cache_generation(),
         )
 

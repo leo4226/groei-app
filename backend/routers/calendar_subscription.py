@@ -1,7 +1,7 @@
 """Private, read-only personal-calendar subscription lifecycle."""
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 import json
 import os
@@ -17,7 +17,7 @@ from services.local_time import local_today
 from care_types import CARE_TYPES
 from database import db_dep
 from routers.calendar import list_calendar_events
-from services.calendar_ics import serialize_calendar
+from services.calendar_ics import content_fingerprint, serialize_calendar
 from services.calendar_feed_cache import (
     cache_generation,
     forget_account_feeds,
@@ -100,6 +100,9 @@ def _filter_events(events: list, config: CalendarSubscriptionConfig) -> list:
         # the explicit include_context opt-in.
         if weather_triggered and not is_water and not config.include_context:
             continue
+        # "Seen" in the app means seen: do not keep announcing it elsewhere.
+        if weather_triggered and not is_water and _event_value(event, "acknowledged_at"):
+            continue
         map_id = _event_value(event, "map_id")
         if config.map_ids and map_id not in config.map_ids:
             continue
@@ -123,6 +126,8 @@ def _aggregate_external_events(events: list) -> list[dict]:
     grouped: dict[GroupKey, dict] = {}
     member_ids: dict[GroupKey, set[str]] = {}
     plant_names: dict[GroupKey, list[str]] = {}
+    reasons: dict[GroupKey, set] = {}
+    today = _amsterdam_today().isoformat()
 
     for event in events:
         event_date = str(_event_value(event, "date"))
@@ -134,6 +139,8 @@ def _aggregate_external_events(events: list) -> list[dict]:
             grouped[key] = dict(event) if isinstance(event, dict) else event.model_dump()
             member_ids[key] = set()
             plant_names[key] = []
+            reasons[key] = set()
+        reasons[key].add(_event_value(event, "reason_nl"))
 
         ids = (
             _event_value(event, "group_member_event_ids", None)
@@ -164,6 +171,10 @@ def _aggregate_external_events(events: list) -> list[dict]:
         uid_key = f"{event_date}|{care_type}|{map_part}"
         if weather_triggered:
             uid_key += "|weather"
+        # A reason is about one plant, today ("3 days overdue"). It does not
+        # describe the others in the round, nor the same round next month.
+        if not weather_triggered and (event_date > today or len(reasons[key]) > 1):
+            event.update(reason_nl=None, reason_en=None, action_nl=None, action_en=None)
         event.update({
             "id": f"external:{event_date}:{care_type}:{map_id if map_id is not None else 'none'}"
                   + (":weather" if weather_triggered else ""),
@@ -204,7 +215,7 @@ def _calendar_response(
     cache_control: str,
     request: Request | None = None,
 ) -> Response:
-    etag = f'"{sha256(payload).hexdigest()}"'
+    etag = f'"{content_fingerprint(payload)}"'
     headers = {
         "Cache-Control": cache_control,
         "Content-Disposition": disposition,
@@ -387,12 +398,13 @@ async def public_calendar_feed(
         events,
         language=language,
         privacy=config.privacy,
-        generated_at=today,
+        generated_at=datetime.now(timezone.utc),
     )
     store_feed(
         token_hash,
         payload,
         account_id=int(row["account_id"]),
+        household_id=int(row["household_id"]),
         today=today,
         generation=generation,
     )
@@ -430,7 +442,7 @@ async def download_calendar_snapshot(
         events,
         language=language,
         privacy=config.privacy,
-        generated_at=_amsterdam_today(),
+        generated_at=datetime.now(timezone.utc),
     )
     return _calendar_response(
         payload,

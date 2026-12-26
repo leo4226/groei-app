@@ -102,7 +102,7 @@ class _FakeStorage:
 async def _full_map_table(db):
     for column in (
         "slug TEXT", "svg_file TEXT", "viewbox TEXT", "scale_info TEXT", "sort_order INTEGER",
-        "canvas_data TEXT", "lat REAL", "lon REAL", "bearing REAL", "thumbnail_file TEXT",
+        "canvas_data TEXT", "bearing REAL", "thumbnail_file TEXT",
         "streek_slug TEXT", "streek_source TEXT", "is_public BOOLEAN", "photos_public BOOLEAN",
         "place_name TEXT", "country_code TEXT",
     ):

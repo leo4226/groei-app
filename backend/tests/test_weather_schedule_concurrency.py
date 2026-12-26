@@ -83,7 +83,7 @@ async def test_full_sync_uses_database_transaction(monkeypatch):
                 events.append("rollback")
                 raise
 
-    async def failing_sync(db):
+    async def failing_sync(db, *_args):
         events.append("sync")
         raise RuntimeError("stop")
 

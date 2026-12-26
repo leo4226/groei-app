@@ -53,8 +53,6 @@ async def test_pot_plants_come_from_one_query_and_land_in_their_own_pot(seeded_d
             id INTEGER PRIMARY KEY, name TEXT, map_id INTEGER, is_active INTEGER DEFAULT 1
         );
         ALTER TABLE maps ADD COLUMN slug TEXT;
-        ALTER TABLE maps ADD COLUMN lat REAL;
-        ALTER TABLE maps ADD COLUMN lon REAL;
         INSERT INTO maps (id, name, slug, map_type, household_id) VALUES (5, 'Balkon', 'balkon', 'outdoor', 1);
         INSERT INTO objects (id, name, map_id) VALUES (51, 'Pot A', 5), (52, 'Pot B', 5), (53, 'Empty pot', 5);
         INSERT INTO plants (id, name, household_id, map_id, map_x, map_y, is_active) VALUES

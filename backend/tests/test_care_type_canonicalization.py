@@ -279,7 +279,7 @@ async def test_calendar_weather_refresh_fails_open(
     )
     await seeded_db.commit()
 
-    async def weather_failure():
+    async def weather_failure(location=None):
         raise RuntimeError("weather unavailable")
 
     monkeypatch.setattr(

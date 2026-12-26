@@ -209,7 +209,9 @@ SCHEMA = """
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT,
         map_type TEXT,
-        household_id INTEGER
+        household_id INTEGER,
+        lat REAL,
+        lon REAL
     );
     CREATE TABLE household_calendar_grouping_preferences (
         household_id INTEGER PRIMARY KEY,

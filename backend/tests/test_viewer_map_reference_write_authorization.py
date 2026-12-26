@@ -185,8 +185,6 @@ async def map_reference_db(seeded_db, monkeypatch):
         "scale_info TEXT",
         "sort_order INTEGER DEFAULT 0",
         "canvas_data TEXT",
-        "lat REAL",
-        "lon REAL",
         "bearing REAL DEFAULT 0",
         "thumbnail_file TEXT",
         "streek_slug TEXT",
