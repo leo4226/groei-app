@@ -37,7 +37,7 @@ export default function Plants() {
   const isMobile = useIsMobile(720)
   const { canEdit } = useCapabilities()
   const [searchParams] = useSearchParams()
-  const { filters, setFilter, clearFilters } = usePlantFilters()
+  const { filters, setFilter, clearFilters, flush } = usePlantFilters()
   const { area: filterArea, type: filterType, form: filterForm, query } = filters
   // The field follows every keystroke at once; the grid catches up right after.
   const gridFilters = useDeferredValue(filters)
@@ -192,6 +192,7 @@ export default function Plants() {
       {filtered.length === 0 ? (
         <PlantGridEmpty isMobile={isMobile} filtering={plants.length > 0} />
       ) : (
+        <div onClickCapture={flush}>
         <PlantGrid
           plants={filtered}
           iconMap={iconMap}
@@ -200,6 +201,7 @@ export default function Plants() {
           selectedIds={selectedIds}
           onToggle={toggleSelect}
         />
+        </div>
       )}
     </>
   )

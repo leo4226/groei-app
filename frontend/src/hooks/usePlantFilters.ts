@@ -40,7 +40,8 @@ const same = (a: PlantFilters, b: PlantFilters) =>
 /**
  * Search and filters of the Plants page. They live in the URL as well, so
  * going back from a plant returns to the same list, and opening Plants from
- * the menu again starts fresh.
+ * the menu again starts fresh. Call `flush` before leaving for a plant: the
+ * URL runs slightly behind the typing.
  */
 export function usePlantFilters() {
   const [params, setParams] = useSearchParams()
@@ -55,20 +56,22 @@ export function usePlantFilters() {
     setFilters(now)
   }, [params])
 
+  const flush = useCallback(() => {
+    if (same(filters, inUrl.current)) return
+    inUrl.current = filters
+    setParams((prev) => write(prev, filters), { replace: true })
+  }, [filters, setParams])
+
   // Written after a pause: browsers limit how often the URL may change.
   useEffect(() => {
-    if (same(filters, inUrl.current)) return
-    const timer = setTimeout(() => {
-      inUrl.current = filters
-      setParams((prev) => write(prev, filters), { replace: true })
-    }, WRITE_DELAY_MS)
+    const timer = setTimeout(flush, WRITE_DELAY_MS)
     return () => clearTimeout(timer)
-  }, [filters, setParams])
+  }, [flush])
 
   const setFilter = useCallback(<K extends keyof PlantFilters>(key: K, value: PlantFilters[K]) => {
     setFilters((prev) => ({ ...prev, [key]: value }))
   }, [])
   const clearFilters = useCallback(() => setFilters(NONE), [])
 
-  return { filters, setFilter, clearFilters }
+  return { filters, setFilter, clearFilters, flush }
 }

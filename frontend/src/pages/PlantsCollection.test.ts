@@ -107,6 +107,17 @@ describe('Plants: search and filters', () => {
     expect(cards()).toHaveLength(1)
   })
 
+  it('remembers a search typed just before opening a plant', async () => {
+    await render()
+    await type(container.querySelector('input')!, 'fern')
+    await click(cards()[0]) // well within the write delay
+    expect(url).toBe('/plants/2')
+    await act(async () => { go(-1) })
+    await wait(20)
+    expect(url).toBe('/plants?q=fern')
+    expect(cards()).toHaveLength(1)
+  })
+
   it('starts fresh when Plants is opened from the menu again', async () => {
     await render('/plants?alerts=0&q=fern')
     expect(cards()).toHaveLength(1)
