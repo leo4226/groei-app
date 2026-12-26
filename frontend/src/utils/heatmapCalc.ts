@@ -27,13 +27,13 @@ export interface HeatmapCell {
 /**
  * Convert the 2-D ShadowCaster list to 3-D Obstruction geometry for SVF ray-casting.
  * All casters are treated as fully opaque for Phase 1 (canopy density deferred).
- * zMax = heightCm × PX_PER_CM keeps the vertical scale consistent with x/y.
+ * zMax = heightCm × the map's own scale keeps the vertical scale consistent with x/y.
  */
-export function shadowCastersToObstructions(casters: ShadowCaster[]): Obstruction[] {
+export function shadowCastersToObstructions(casters: ShadowCaster[], pxPerCm: number = PX_PER_CM): Obstruction[] {
   return casters
     .filter(c => !c.excludeSelf)  // raised beds etc. — plants sit on top, so the structure doesn't block sky rays
     .map((c): Obstruction => {
-    const zMax = c.heightCm * PX_PER_CM
+    const zMax = c.heightCm * pxPerCm
     if (c.type === 'rect') {
       return { type: 'box', xMin: c.x, xMax: c.x + c.width, yMin: c.y, yMax: c.y + c.height, zMin: 0, zMax }
     } else if (c.type === 'polygon') {
@@ -106,6 +106,50 @@ function isInGarden(px: number, py: number, bounds?: GardenBounds): boolean {
   return true
 }
 
+interface SunSample {
+  altitudeRad: number
+  regions: ReturnType<typeof computeShadowRegions>
+}
+
+/** Every shadow on the 15th of the month, from sunrise to sunset. */
+export function sampleSunDay(
+  month: number,
+  intervalMin: number,
+  lat: number,
+  lon: number,
+  bearing: number,
+  casters: ShadowCaster[],
+  pxPerCm: number,
+): SunSample[] {
+  const times = getSunTimes(new Date(new Date().getFullYear(), month - 1, 15), lat, lon)
+  const sunset = times.sunset.getTime()
+  const samples: SunSample[] = []
+  for (let t = times.sunrise.getTime(); t <= sunset; t += intervalMin * 60 * 1000) {
+    const sun = getSunPosition(new Date(t), lat, lon)
+    if (!sun.isUp) continue
+    samples.push({
+      altitudeRad: sun.altitudeDeg * Math.PI / 180,
+      regions: computeShadowRegions(sun, casters, bearing, pxPerCm),
+    })
+  }
+  return samples
+}
+
+/**
+ * Minutes of sun at one point (time-dependent, sampled across the day).
+ * Weighted by sin(altitude) (#855): a minute of high sun contributes more light
+ * than a minute of low morning/winter sun — the first-order PAR proxy that makes
+ * "sun hours" mean "light received", not "clock minutes with the sun above the
+ * horizon".
+ */
+export function sunMinutesAt(x: number, y: number, samples: SunSample[], intervalMin: number): number {
+  let sunCredit = 0
+  for (const sample of samples) {
+    sunCredit += getSunFraction(x, y, sample.regions) * Math.sin(sample.altitudeRad)
+  }
+  return sunCredit * intervalMin
+}
+
 /**
  * Compute the sun hours heatmap for a given month.
  *
@@ -113,7 +157,8 @@ function isInGarden(px: number, py: number, bounds?: GardenBounds): boolean {
  * of the month. For each grid cell, counts how many samples have direct sun (not in shadow).
  *
  * @param month 1-12
- * @param gridResM Grid cell size in meters (default 0.3m = ~14px)
+ * @param gridResM Grid cell size at the default scale (0.15 = ~7px). Fixed in pixels, so
+ *   a large garden drawn small doesn't get many times more cells than fit the screen.
  * @param intervalMin Sampling interval in minutes (default 10)
  */
 export function computeHeatmap(
@@ -126,36 +171,13 @@ export function computeHeatmap(
   shadowCasters?: ShadowCaster[],
   gardenBounds?: GardenBounds,
   gardenPerimeter?: [number, number][],
+  pxPerCm: number = PX_PER_CM,
 ): HeatmapCell[] {
-  const year = new Date().getFullYear()
-  const day = new Date(year, month - 1, 15)
-
-  const useLat = lat ?? GARDEN_LAT
-  const useLon = lon ?? GARDEN_LNG
-  const useBearing = bearing ?? 0
   const useCasters = shadowCasters ?? []
-
-  // Get sunrise/sunset
-  const times = getSunTimes(day, useLat, useLon)
-  const sunrise = times.sunrise.getTime()
-  const sunset = times.sunset.getTime()
-  const intervalMs = intervalMin * 60 * 1000
-
-  // Pre-compute all shadow regions for each time sample (direct sun hours)
-  const samples: { time: Date; altitudeRad: number; regions: ReturnType<typeof computeShadowRegions> }[] = []
-  for (let t = sunrise; t <= sunset; t += intervalMs) {
-    const date = new Date(t)
-    const sun = getSunPosition(date, useLat, useLon)
-    if (!sun.isUp) continue
-    samples.push({
-      time: date,
-      altitudeRad: sun.altitudeDeg * Math.PI / 180,
-      regions: computeShadowRegions(sun, useCasters, useBearing),
-    })
-  }
+  const samples = sampleSunDay(month, intervalMin, lat ?? GARDEN_LAT, lon ?? GARDEN_LNG, bearing ?? 0, useCasters, pxPerCm)
 
   // Pre-compute 3-D obstructions for SVF (time-independent — computed once per map).
-  const obstructions = shadowCastersToObstructions(useCasters)
+  const obstructions = shadowCastersToObstructions(useCasters, pxPerCm)
 
   // Build grid
   const cellPx = gridResM * PX_PER_M
@@ -185,20 +207,10 @@ export function computeHeatmap(
         continue
       }
 
-      // Direct sun hours (time-dependent, sampled across the day).
-      // Weighted by sin(altitude) (#855): a minute of high sun contributes
-      // more light than a minute of low morning/winter sun — the first-order
-      // PAR proxy that makes "sun hours" mean "light received", not "clock
-      // minutes with the sun above the horizon".
-      let sunCredit = 0
-      for (const sample of samples) {
-        sunCredit += getSunFraction(cx, cy, sample.regions) * Math.sin(sample.altitudeRad)
-      }
-
       // Sky openness / SVF (time-independent, computed once per cell)
       const skyOpenness = computeSkyOpenness({ x: cx, y: cy, z: 0 }, obstructions)
 
-      const sunMinutes = sunCredit * intervalMin
+      const sunMinutes = sunMinutesAt(cx, cy, samples, intervalMin)
       cells.push({
         x: minX + col * cellPx,
         y: minY + row * cellPx,

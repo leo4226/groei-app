@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useRef } from 'react'
 import { apiRequest } from '../api/client'
 import type { LightEngine } from '../utils/lightEngine'
 
@@ -29,22 +29,20 @@ export interface SpotInspectorResult {
   y: number
   sunByMonth: number[]
   species: SpeciesSuggestion[]
-  error: string | null
+  /** The plants for this spot could not be loaded. */
+  failed: boolean
 }
 
 export function useSpotInspector(engine?: LightEngine | null, mapId?: number | null) {
   const [result, setResult] = useState<SpotInspectorResult | null>(null)
   const [loading, setLoading] = useState(false)
+  // Only the last tap counts: a slower answer for an earlier spot is dropped,
+  // and so is one that arrives after the inspector was closed.
+  const latest = useRef(0)
 
   const inspect = useCallback(async (x: number, y: number) => {
+    const request = ++latest.current
     setLoading(true)
-
-    // Pre-compute all 12 months' heatmaps so getSunHoursAtPosition has data
-    if (engine) {
-      await Promise.all(
-        Array.from({ length: 12 }, (_, i) => engine.computeHeatmap(i + 1))
-      )
-    }
 
     const sunByMonth = Array.from({ length: 12 }, (_, i) => {
       if (engine) {
@@ -57,15 +55,19 @@ export function useSpotInspector(engine?: LightEngine | null, mapId?: number | n
       const data = await apiRequest<{ species: SpeciesSuggestion[] }>('POST', '/spots/suitability', {
         body: { x, y, map_id: mapId ?? undefined, sun_by_month: sunByMonth },
       })
-      setResult({ x, y, sunByMonth, species: data.species, error: null })
+      if (request === latest.current) setResult({ x, y, sunByMonth, species: data.species, failed: false })
     } catch {
-      setResult({ x, y, sunByMonth, species: [], error: 'Kon niet laden' })
+      if (request === latest.current) setResult({ x, y, sunByMonth, species: [], failed: true })
     } finally {
-      setLoading(false)
+      if (request === latest.current) setLoading(false)
     }
   }, [engine, mapId])
 
-  const clear = useCallback(() => setResult(null), [])
+  const clear = useCallback(() => {
+    latest.current++
+    setLoading(false)
+    setResult(null)
+  }, [])
 
   return { result, loading, inspect, clear }
 }

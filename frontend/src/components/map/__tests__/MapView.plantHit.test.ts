@@ -20,7 +20,10 @@ vi.mock('../../../hooks/useContainerSize', () => ({
 }))
 vi.mock('../../../hooks/useIsMobile', () => ({ useIsMobile: () => false }))
 vi.mock('../../../hooks/useLandscapeMobile', () => ({ useLandscapeMobile: () => false }))
-vi.mock('../../../context/LanguageContext', () => ({ useT: () => ({ locale: 'nl' }) }))
+vi.mock('../../../context/LanguageContext', async () => {
+  const { nl } = await import('../../../i18n/nl')
+  return { useT: () => nl }
+})
 vi.mock('../../../hooks/useMapInteraction', () => ({
   useMapInteraction: () => ({
     selection: { selectedId: null, mode: 'idle' },

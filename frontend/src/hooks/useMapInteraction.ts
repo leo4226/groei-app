@@ -28,8 +28,10 @@ export interface UseMapInteractionConfig {
   onPlantTap?: (plant: MapPlant) => void
   onObjectTap?: (obj: MapObject) => void
   onOpenDetails?: (type: 'plant' | 'object', id: number) => void
-  onPositionUpdate?: () => void
-  onRemoveItem?: (type: 'plant' | 'object', id: number) => void
+  /** Reload the map: a plant dropped in a pot belongs to that pot from then on. */
+  onPositionUpdate?: () => void | Promise<void>
+  /** A move or resize was not saved; the marker is back where it was. */
+  onSaveFailed?: () => void
   onMapTap?: () => void
 }
 
@@ -76,6 +78,7 @@ export function useMapInteraction({
   onObjectTap,
   onOpenDetails,
   onPositionUpdate,
+  onSaveFailed,
   onMapTap,
 }: UseMapInteractionConfig): MapInteraction {
   const { selection, dispatch } = useMapSelection()
@@ -101,6 +104,12 @@ export function useMapInteraction({
   const [plantResizeRadius, setPlantResizeRadius] = useState<number | null>(null)
   const plantResizeRadiusRef = useRef<number | null>(null)
   const plantResizeRef = useRef<{ plantId: number; initialRadius: number; initialPt: { x: number; y: number }; handle: string } | null>(null)
+
+  const forgetDragPosition = (key: string) => setDragPositions((prev) => {
+    if (!(key in prev)) return prev
+    const { [key]: _, ...rest } = prev
+    return rest
+  })
 
   const setPlantRadius = (r: number | null) => {
     setPlantResizeRadius(r)
@@ -343,12 +352,14 @@ export function useMapInteraction({
           onPositionUpdate?.()
         } catch (err) {
           console.error('Failed to update plant size:', err)
+          onSaveFailed?.()
         }
       }
       return
     }
 
     // Clear imperative DOM ref
+    const draggedElement = dragElementRef.current
     dragElementRef.current = null
 
     // End drag (plants and containers)
@@ -391,27 +402,32 @@ export function useMapInteraction({
                 : {}),
             })
           }
+          // Moving one plant ends with a reload of its own.
+          if (action.type === 'container' && movePlantId === null) await onPositionUpdate?.()
         } else if (dragging.type === 'container') {
           const rounded = { map_x: Math.round(pos.x * 10) / 10, map_y: Math.round(pos.y * 10) / 10 }
           await objectsApi.setPosition(dragging.id, rounded)
         }
-        // Optimistic update: keep dragPositions entry so the plant stays
-        // at the dropped position without a full data reload. Skip the full
-        // refresh — the API call already persisted the change.
-        setDragPositions((prev) => ({ ...prev, [key]: pos }))
         if (dragging.type === 'plant') {
+          // The plant itself carries its new place now. A leftover drag position
+          // would keep hiding later changes, such as someone else's move.
+          if (onPlantUpdated) forgetDragPosition(key)
+          else setDragPositions((prev) => ({ ...prev, [key]: pos }))
           await onPlantMoveComplete?.(dragging.id)
+        } else {
+          setDragPositions((prev) => ({ ...prev, [key]: pos }))
         }
       } catch (err) {
         console.error('Failed to update position:', err)
-        // On error: clean up dragPositions so the plant snaps back to its
-        // original position on next render.
-        setDragPositions((prev) => {
-          if (!(key in prev)) return prev
-          const { [key]: _, ...rest } = prev
-          return rest
-        })
+        // The drag moved the marker straight in the DOM, so React still thinks
+        // it never left and will not put it back: do that here.
+        const original = dragging.type === 'plant' ? plants.find((p) => p.id === dragging.id) : null
+        if (original) draggedElement?.setAttribute('transform', `translate(${original.map_x}, ${original.map_y})`)
+        forgetDragPosition(key)
+        onSaveFailed?.()
       }
+    } else {
+      forgetDragPosition(key)
     }
     // Always clean up the ref (imperative DOM transform no longer needed)
     const { [key]: _, ...restRef } = dragPositionsRef.current
@@ -419,7 +435,7 @@ export function useMapInteraction({
     setDragging(null)
     setDropTarget(null)
     didDrag.current = false
-  }, [dragging, mapId, dropTarget, onPositionUpdate, selection.mode, dispatch, onPlantMoveComplete, onPlantUpdated])
+  }, [dragging, mapId, plants, objects, soilGroundZones, movePlantId, onPositionUpdate, onSaveFailed, selection.mode, dispatch, onPlantMoveComplete, onPlantUpdated])
 
   // Keep ptrMoveRef/ptrUpRef in sync with latest handler callbacks
   useEffect(() => {

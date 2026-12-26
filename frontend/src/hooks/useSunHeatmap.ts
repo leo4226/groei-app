@@ -24,6 +24,7 @@ export function useSunHeatmap(month: number, active: boolean, engine?: LightEngi
   useEffect(() => {
     if (!active) {
       setCells([])
+      setIsCalculating(false)
       return
     }
 
@@ -31,28 +32,29 @@ export function useSunHeatmap(month: number, active: boolean, engine?: LightEngi
     const cached = cacheRef.current.get(month)
     if (cached) {
       setCells(cached)
+      setIsCalculating(false)
       return
     }
 
+    // Switching month, map or view before this one is ready must not let its
+    // late answer land on what is on screen by then.
+    let cancelled = false
+    const show = (result: HeatmapCell[]) => {
+      if (cancelled) return
+      cacheRef.current.set(month, result)
+      setCells(result)
+      setIsCalculating(false)
+    }
     setIsCalculating(true)
 
     if (engine) {
       // Use per-map engine (async — returns Promise)
-      engine.computeHeatmap(month).then(result => {
-        cacheRef.current.set(month, result)
-        setCells(result)
-        setIsCalculating(false)
-      })
-    } else {
-      // Fallback: hardcoded defaults
-      const handle = setTimeout(() => {
-        const result = computeHeatmap(month)
-        cacheRef.current.set(month, result)
-        setCells(result)
-        setIsCalculating(false)
-      }, 0)
-      return () => clearTimeout(handle)
+      engine.computeHeatmap(month).then(show)
+      return () => { cancelled = true }
     }
+    // Fallback: hardcoded defaults
+    const handle = setTimeout(() => show(computeHeatmap(month)), 0)
+    return () => clearTimeout(handle)
   }, [month, active, engine])
 
   return { cells, isCalculating }

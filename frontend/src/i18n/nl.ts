@@ -972,6 +972,8 @@ export const nl: Translations = {
 
   // ── Spot Inspector sheet ─────────────────────────────────
   spotInspector: {
+    sunNow: (hours, suitable) => `${hours}u zon nu · ${suitable} geschikt`,
+    failed: 'Kon de planten voor deze plek niet laden.',
     title: 'Plek inspectie',
     loading: 'Laden...',
     suitable: 'Geschikt',
@@ -1782,6 +1784,12 @@ export const nl: Translations = {
 
   // ── Map page (garden/indoor view) ────────────────────────
   mapPage: {
+    plantInZone: (zone) => `Planten in ${zone}`,
+    zoomIn: 'Inzoomen',
+    zoomOut: 'Uitzoomen',
+    zoomReset: 'Zoom herstellen',
+    notSaved: 'Niet opgeslagen. Controleer je verbinding en probeer het opnieuw.',
+    loadFailed: 'De kaart kon niet worden geladen. Controleer je verbinding.',
     notFound: 'Kaart niet gevonden',
     mapSettings: 'Kaart instellingen',
     labelShow: 'Toon namen',
@@ -1984,6 +1992,11 @@ export const nl: Translations = {
 
   // ── Add Object sheet ─────────────────────────────────────
   addObject: {
+    materials: { terracotta: 'Terracotta', plastic: 'Kunststof', wood: 'Hout', corten: 'Cortenstaal', stone: 'Steen' },
+    kinds: {
+      pot: 'Pot', planter: 'Plantenbak', raised_bed: 'Verhoogd bed', furniture: 'Tuinobject',
+      stepping_stone: 'Stapsteen', bench: 'Bank', table: 'Tafel', chair: 'Stoel', rain_barrel: 'Regenton',
+    },
     title: 'Object toevoegen',
     containers: 'Containers',
     hardscape: 'Verharding & Nut',

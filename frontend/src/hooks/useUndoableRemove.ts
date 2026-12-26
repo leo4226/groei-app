@@ -2,14 +2,14 @@ import { useState, useRef, useEffect } from 'react'
 import type { RestoreInfo } from './useMapData'
 
 interface UseUndoableRemoveReturn {
-  toast: { label: string; canUndo: boolean } | null
+  toast: { label: string } | null
   trigger: (info: RestoreInfo) => void
   dismiss: () => void
   undo: () => Promise<void>
 }
 
 export function useUndoableRemove(): UseUndoableRemoveReturn {
-  const [toast, setToast] = useState<{ label: string; canUndo: boolean } | null>(null)
+  const [toast, setToast] = useState<{ label: string } | null>(null)
   const restoreRef = useRef<(() => Promise<void>) | null>(null)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -29,7 +29,7 @@ export function useUndoableRemove(): UseUndoableRemoveReturn {
 
     // Store restore function and show toast
     restoreRef.current = info.restore
-    setToast({ label: info.label, canUndo: info.canUndo })
+    setToast({ label: info.label })
 
     // Start 4-second timer
     timerRef.current = setTimeout(() => {
@@ -38,10 +38,9 @@ export function useUndoableRemove(): UseUndoableRemoveReturn {
   }
 
   const undo = async () => {
-    if (restoreRef.current) {
-      await restoreRef.current()
-    }
+    const restore = restoreRef.current
     dismiss()
+    await restore?.()
   }
 
   // Cleanup timer on unmount

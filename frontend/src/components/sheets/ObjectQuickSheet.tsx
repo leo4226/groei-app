@@ -12,20 +12,7 @@ interface Props {
   mapPlants: MapPlant[]
   onClose: () => void
   onAction: () => void
-}
-
-const MATERIAL_LABELS: Record<string, string> = {
-  terracotta: 'Terracotta',
-  plastic: 'Plastic',
-  wood: 'Wood',
-  corten: 'Corten steel',
-  stone: 'Stone',
-}
-
-const SHAPE_LABELS: Record<string, string> = {
-  circle: 'Round',
-  square: 'Square',
-  rectangle: 'Rectangular',
+  onSaveFailed?: () => void
 }
 
 const MATERIALS = ['terracotta', 'plastic', 'wood', 'corten', 'stone']
@@ -37,21 +24,15 @@ const CATEGORY_GLYPH: Record<string, GlyphName> = {
   utility: 'wrench',
 }
 
-const PRESET_LABELS: Record<string, string> = {
-  stepping_stone: 'Stepping stone',
-  bench: 'Bench',
-  table: 'Table',
-  chair: 'Chair',
-  rain_barrel: 'Rain barrel',
-}
-
-export default function ObjectQuickSheet({ object, mapPlants, onClose, onAction }: Props) {
+export default function ObjectQuickSheet({ object, mapPlants, onClose, onAction, onSaveFailed }: Props) {
   const t = useT()
   const [showPlantPicker, setShowPlantPicker] = useState(false)
   const [editing, setEditing] = useState(false)
   const [busy, setBusy] = useState(false)
 
   const isContainer = (object.category || 'container') === 'container'
+  const kind = t.addObject.kinds[object.preset || object.object_type] ?? object.object_type
+  const shapeLabel = { circle: t.addObject.round, square: t.addObject.square, rectangle: t.addObject.rect }[object.shape]
 
   // Edit state
   const [name, setName] = useState(object.label || object.name)
@@ -63,10 +44,10 @@ export default function ObjectQuickSheet({ object, mapPlants, onClose, onAction 
   const [color, setColor] = useState(object.color || '#888888')
 
   const dimensions = object.shape === 'circle'
-    ? `${object.diameter_cm}cm diameter`
+    ? `⌀ ${object.diameter_cm} cm`
     : object.shape === 'square'
-    ? `${object.width_cm}\u00d7${object.width_cm}cm`
-    : `${object.width_cm}\u00d7${object.depth_cm}cm`
+    ? `${object.width_cm} × ${object.width_cm} cm`
+    : `${object.width_cm} × ${object.depth_cm} cm`
 
   const handleSave = async () => {
     setBusy(true)
@@ -84,6 +65,7 @@ export default function ObjectQuickSheet({ object, mapPlants, onClose, onAction 
       onAction()
     } catch (e) {
       console.error('Failed to update object:', e)
+      onSaveFailed?.()
     } finally {
       setBusy(false)
     }
@@ -96,6 +78,7 @@ export default function ObjectQuickSheet({ object, mapPlants, onClose, onAction 
       onAction()
     } catch (e) {
       console.error('Failed to archive object:', e)
+      onSaveFailed?.()
     }
   }
 
@@ -106,6 +89,7 @@ export default function ObjectQuickSheet({ object, mapPlants, onClose, onAction 
       onAction()
     } catch (e) {
       console.error('Failed to assign plant:', e)
+      onSaveFailed?.()
     } finally {
       setBusy(false)
     }
@@ -118,6 +102,7 @@ export default function ObjectQuickSheet({ object, mapPlants, onClose, onAction 
       onAction()
     } catch (e) {
       console.error('Failed to release plant:', e)
+      onSaveFailed?.()
     } finally {
       setBusy(false)
     }
@@ -130,7 +115,7 @@ export default function ObjectQuickSheet({ object, mapPlants, onClose, onAction 
       <div className="fixed bottom-0 left-0 right-0 bg-surface rounded-t-2xl z-50 pb-[calc(4rem+env(safe-area-inset-bottom))] animate-slide-up max-h-[80vh] overflow-y-auto">
         <button
         onClick={onClose}
-        aria-label="Sluiten"
+        aria-label={t.common.close}
         className="block mx-auto mt-3 mb-4 px-6 py-2 -my-1 group"
       >
         <div className="w-10 h-1 bg-border rounded-full group-active:bg-text-muted transition-colors" />
@@ -150,14 +135,11 @@ export default function ObjectQuickSheet({ object, mapPlants, onClose, onAction 
                 <div className="flex-1 min-w-0">
                   <h3 className="text-lg font-semibold text-text truncate">{object.label || object.name}</h3>
                   <p className="text-sm text-text-muted">
-                    {isContainer
-                      ? `${SHAPE_LABELS[object.shape] || object.shape} ${object.object_type} — ${dimensions}`
-                      : `${PRESET_LABELS[object.preset || ''] || object.object_type} — ${dimensions}`
-                    }
+                    {[kind, isContainer ? shapeLabel : null, dimensions].filter(Boolean).join(' · ')}
                   </p>
                   {isContainer && object.material && (
                     <p className="text-xs text-text-muted mt-0.5">
-                      {MATERIAL_LABELS[object.material] || object.material}
+                      {t.addObject.materials[object.material] ?? object.material}
                     </p>
                   )}
                 </div>
@@ -250,7 +232,7 @@ export default function ObjectQuickSheet({ object, mapPlants, onClose, onAction 
             <>
               {/* Edit mode */}
               <h3 className="text-lg font-semibold text-text mb-4">
-                {isContainer ? t.addObject.editObject : (t.addObject.edit + ' ' + (PRESET_LABELS[object.preset || ''] || 'object'))}
+                {isContainer ? t.addObject.editObject : `${t.addObject.edit}: ${kind}`}
               </h3>
 
               <label className="block mb-3">
@@ -336,7 +318,7 @@ export default function ObjectQuickSheet({ object, mapPlants, onClose, onAction 
                     className="mt-1 w-full bg-bg text-text rounded-xl px-4 py-2.5 text-sm border border-border focus:border-primary focus:outline-none"
                   >
                     {MATERIALS.map((m) => (
-                      <option key={m} value={m}>{m.charAt(0).toUpperCase() + m.slice(1)}</option>
+                      <option key={m} value={m}>{t.addObject.materials[m]}</option>
                     ))}
                   </select>
                 </label>
