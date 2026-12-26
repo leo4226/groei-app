@@ -16,7 +16,7 @@ interface Props {
   /** Already answered this round (correct or wrong) — options are locked. */
   locked: boolean
   submitting: boolean
-  onPick: (plantNameNl: string) => void
+  onPick: (plantNameNl: string) => Promise<void>
 }
 
 // Small deterministic PRNG (mulberry32) — the seed is shared by all clients.
@@ -72,10 +72,11 @@ export default function GameQuizRound({ state, locked, submitting, onPick }: Pro
 
   if (!clue) return null
 
-  function handlePick(option: GameClue, index: number) {
+  async function handlePick(option: GameClue, index: number) {
     if (locked || submitting || picked !== null) return
     setPicked(index)
-    onPick(option.plant_name_nl)
+    await onPick(option.plant_name_nl)
+    setPicked(null)  // still here: it didn't get through, so let them tap again
   }
 
   const disabled = locked || submitting || picked !== null

@@ -2524,6 +2524,11 @@ export const en: Translations = {
     pointsShort: '{points} pts',
     quizWhichPlant: 'Which plant is this?',
     quizWhichPhoto: 'Which photo is {name}?',
+    tooLate: 'That round had just ended. On to the next plant!',
+    notSent: 'That didn\'t get through. Try again.',
+    quizWrong: 'Not quite, it was {name}.',
+    gameGone: 'This game no longer exists.',
+    discoverFloreren: 'Discover Floreren',
     quizAnswered: 'Answer submitted',
   },
 

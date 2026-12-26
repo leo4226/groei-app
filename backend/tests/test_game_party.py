@@ -412,3 +412,64 @@ async def test_the_host_sees_how_each_round_was_accepted(
     assert guest_state["round_stats"][0]["answered_count"] == 1
     assert guest_state["round_stats"][0]["match_kinds"] is None, (
         "only the host sees how the grader reached its verdict")
+
+
+# ── Rounds that end while someone is busy ────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_an_answer_for_the_previous_round_is_not_graded_against_the_next(
+    client, seeded_db, auth_header, no_embeds
+):
+    await _world(seeded_db)
+    code = await _create(client, auth_header)
+    await client.post(f"/api/games/{code}/start", headers=auth_header)
+    await client.post(f"/api/games/{code}/next?round=0", headers=auth_header)
+
+    late = await client.post(
+        f"/api/games/{code}/answer", headers=auth_header,
+        json={"scanned_species": "whatever", "round": 0},
+    )
+    scan = await client.post(
+        f"/api/games/{code}/scan?round=0", headers=auth_header,
+        files={"image": ("p.jpg", b"x", "image/jpeg")},
+    )
+    assert (late.status_code, scan.status_code) == (409, 409)
+    state = (await client.get(f"/api/games/{code}", headers=auth_header)).json()
+    assert state["my_answer"] is None  # no attempt lost
+
+
+@pytest.mark.asyncio
+async def test_a_second_tap_on_next_does_not_skip_a_round(
+    client, seeded_db, auth_header, no_embeds
+):
+    await _world(seeded_db)
+    code = await _create(client, auth_header)
+    await client.post(f"/api/games/{code}/start", headers=auth_header)
+    for _ in range(2):
+        state = (await client.post(
+            f"/api/games/{code}/next?round=0", headers=auth_header)).json()
+        assert state["session"]["current_round"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_quiz_race_moves_on_once_everyone_has_answered(
+    client, seeded_db, auth_header, no_embeds
+):
+    """One tap is all a quiz round gives you, so a wrong one is done too. And
+    a plant of the same genus is a wrong one: the options are on screen."""
+    await _world(seeded_db)
+    code = await _create(
+        client, auth_header, clue_mode="logbook", pacing="race", round_seconds=600)
+    await client.post(f"/api/games/{code}/start", headers=auth_header)
+    await seeded_db.execute(
+        "UPDATE game_rounds SET plant_name_nl = 'Hartlelie blauw', plant_name_en = NULL, "
+        "target_species = 'Hosta sieboldiana', target_genus = 'hosta' WHERE round_index = 0")
+    await seeded_db.commit()
+
+    result = (await client.post(
+        f"/api/games/{code}/answer", headers=auth_header,
+        json={"scanned_species": "Hosta plantaginea", "round": 0},
+    )).json()
+    assert result["is_correct"] is False
+    state = (await client.get(f"/api/games/{code}", headers=auth_header)).json()
+    assert state["session"]["current_round"] == 1

@@ -18,10 +18,17 @@ interface StoredGuest {
   name: string
 }
 
-/** The guest identity for `code`, if this browser holds one. */
+/**
+ * The guest identity for `code`, if this browser holds one.
+ *
+ * In localStorage, not sessionStorage: phones drop a tab in someone's pocket,
+ * and scanning the QR again must bring them back as themselves. A second
+ * "Anna" would lose the first one's points and, because that one never finds
+ * anything, keep every race round running until its timer.
+ */
 export function getGuest(code?: string): StoredGuest | null {
   try {
-    const raw = sessionStorage.getItem(GUEST_TOKEN_KEY)
+    const raw = localStorage.getItem(GUEST_TOKEN_KEY)
     if (!raw) return null
     const guest = JSON.parse(raw) as StoredGuest
     if (code && guest.code.toUpperCase() !== code.toUpperCase()) return null
@@ -32,11 +39,11 @@ export function getGuest(code?: string): StoredGuest | null {
 }
 
 export function saveGuest(guest: StoredGuest): void {
-  sessionStorage.setItem(GUEST_TOKEN_KEY, JSON.stringify(guest))
+  localStorage.setItem(GUEST_TOKEN_KEY, JSON.stringify(guest))
 }
 
 export function clearGuest(): void {
-  sessionStorage.removeItem(GUEST_TOKEN_KEY)
+  localStorage.removeItem(GUEST_TOKEN_KEY)
 }
 
 /** Guest token for this game if we have one, otherwise the account token. */
@@ -254,26 +261,28 @@ export const gameApi = {
 
   start: (code: string) => gameFetch<GameState>('POST', `/games/${code}/start`, { code }),
 
-  next: (code: string) => gameFetch<GameState>('POST', `/games/${code}/next`, { code }),
+  /** `round` is the one on screen, so a tap can't skip the one after it. */
+  next: (code: string, round: number) =>
+    gameFetch<GameState>('POST', `/games/${code}/next?round=${round}`, { code }),
 
   /** Host override for a guest the identifier refuses to satisfy. */
   award: (code: string, playerId: number) =>
     gameFetch<AnswerResult>('POST', `/games/${code}/players/${playerId}/award`, { code }),
 
   /** Identify + grade in one call — the path guests use to scan. */
-  scan: (code: string, blob: Blob, lang: 'nl' | 'en') => {
+  scan: (code: string, blob: Blob, lang: 'nl' | 'en', round: number) => {
     const form = new FormData()
     form.append('image', blob, 'scan.jpg')
-    return gameFetch<AnswerResult>('POST', `/games/${code}/scan?lang=${lang}`, {
+    return gameFetch<AnswerResult>('POST', `/games/${code}/scan?lang=${lang}&round=${round}`, {
       form,
       code,
     })
   },
 
   /** Grade a name the client already has (logbook quiz taps). */
-  answer: (code: string, scanned_species: string, candidates: string[] = []) =>
+  answer: (code: string, scanned_species: string, round: number) =>
     gameFetch<AnswerResult>('POST', `/games/${code}/answer`, {
-      body: { scanned_species, candidates, confidence: 0 },
+      body: { scanned_species, round },
       code,
     }),
 

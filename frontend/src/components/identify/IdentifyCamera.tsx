@@ -11,6 +11,8 @@ type Props = {
   onCancel: () => void
   retakeReason?: RetakeReason
   title?: string
+  /** The plant hunt: the photo has to be taken here and now, not picked. */
+  liveOnly?: boolean
 }
 
 const MIN_ZOOM = 1
@@ -26,7 +28,7 @@ function readDataUrl(blob: Blob): Promise<string> {
   })
 }
 
-export function IdentifyCamera({ onCapture, onCancel, retakeReason = 'none', title }: Props) {
+export function IdentifyCamera({ onCapture, onCancel, retakeReason = 'none', title, liveOnly = false }: Props) {
   const t = useT()
   const rootRef = useRef<HTMLDivElement | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
@@ -173,11 +175,16 @@ export function IdentifyCamera({ onCapture, onCancel, retakeReason = 'none', tit
   }
 
   const reading = fileState === 'reading'
+  const pickLabel = reading
+    ? t.identify.camera.readingPhoto
+    : liveOnly ? t.identify.camera.capture : t.identify.camera.choosePhoto
   const fileInput = (
     <input
       type="file"
       accept="image/*"
-      aria-label={reading ? t.identify.camera.readingPhoto : t.identify.camera.choosePhoto}
+      // Without camera access a phone still opens its own camera this way.
+      capture={liveOnly ? 'environment' : undefined}
+      aria-label={pickLabel}
       className="sr-only"
       disabled={reading}
       onChange={(e) => void pickFile(e)}
@@ -200,8 +207,8 @@ export function IdentifyCamera({ onCapture, onCancel, retakeReason = 'none', tit
           <div className="text-white text-center px-8 py-4">
             <p className="mb-4">{error}</p>
             <label className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-white/15 px-4 py-2.5 text-sm font-medium text-white focus-within:ring-2 focus-within:ring-white">
-              <Glyph name="image" size={17} />
-              {reading ? t.identify.camera.readingPhoto : t.identify.camera.choosePhoto}
+              <Glyph name={liveOnly ? 'camera' : 'image'} size={17} />
+              {pickLabel}
               {fileInput}
             </label>
             {fileState === 'unreadable' && <p role="alert" className="mt-4 text-sm">{t.identify.camera.unreadablePhoto}</p>}
@@ -275,13 +282,13 @@ export function IdentifyCamera({ onCapture, onCancel, retakeReason = 'none', tit
               />
             </div>
             {/* Beside the shutter; the bottom menu covers anything lower. */}
-            <label
+            {!liveOnly && <label
               className={`fixed left-[calc(50%-7.5rem)] flex h-12 w-12 cursor-pointer items-center justify-center rounded-full bg-white/20 text-white focus-within:ring-2 focus-within:ring-white ${reading ? 'animate-pulse' : ''}`}
               style={{ bottom: 'calc(env(safe-area-inset-bottom) + 6rem)' }}
             >
               <Glyph name="image" size={22} />
               {fileInput}
-            </label>
+            </label>}
           </>
         )}
       </div>

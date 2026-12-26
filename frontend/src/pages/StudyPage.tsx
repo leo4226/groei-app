@@ -24,16 +24,17 @@ export default function StudyPage() {
   const [submitting, setSubmitting] = useState(false)
   const [advancing, setAdvancing] = useState(false)
   const [failed, setFailed] = useState(false)
+  const lang = t.locale?.startsWith('en') ? 'en' : 'nl'
   const inputRef = useRef<HTMLInputElement>(null)
 
   const load = useCallback(async () => {
     try {
-      setState(await studyApi.next())
+      setState(await studyApi.next(lang))
       setFailed(false)
     } catch {
       setFailed(true)
     }
-  }, [])
+  }, [lang])
 
   useEffect(() => { load() }, [load])
 
@@ -117,6 +118,11 @@ export default function StudyPage() {
   }
 
   const card = state.card
+  // Your own language on top, the other one below it.
+  const names = result
+    ? [result.answer.name_nl, result.answer.name_en].filter(Boolean) as string[]
+    : []
+  if (lang === 'en') names.reverse()
 
   return (
     <div className="h-dvh bg-bg flex flex-col">
@@ -148,9 +154,9 @@ export default function StudyPage() {
             <p className={`text-lg font-bold ${result.correct ? 'text-primary' : 'text-red-500'}`}>
               {result.correct ? t.study.correct : t.study.wrong}
             </p>
-            <p className="text-2xl font-bold text-text">{result.answer.name_nl}</p>
-            {result.answer.name_en && (
-              <p className="text-sm text-text-muted">{result.answer.name_en}</p>
+            <p className="text-2xl font-bold text-text">{names[0]}</p>
+            {names[1] && names[1] !== names[0] && (
+              <p className="text-sm text-text-muted">{names[1]}</p>
             )}
             {result.answer.latin && (
               <p className="text-xs text-text-muted/80 italic">{result.answer.latin}</p>

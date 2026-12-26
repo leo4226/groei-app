@@ -2466,6 +2466,11 @@ export type Translations = {
     pointsShort: string
     quizWhichPlant: string
     quizWhichPhoto: string
+    tooLate: string
+    notSent: string
+    quizWrong: string
+    gameGone: string
+    discoverFloreren: string
     quizAnswered: string
   }
 

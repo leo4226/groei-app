@@ -1,100 +1,52 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useT } from '../context/LanguageContext'
-import { useFloreren } from '../store/useFloreren'
-import { gameApi, type GameState, type AnswerResult } from '../api/game'
+import { clearGuest, gameApi, getGuest, type GameState } from '../api/game'
 import { IdentifyCamera } from '../components/identify/IdentifyCamera'
 import GameLeaderboard from '../components/game/GameLeaderboard'
 import GameQuizRound from '../components/game/GameQuizRound'
 import GameRoundHeader from '../components/game/GameRoundHeader'
+import GameVerdict, { GameNoticeLine } from '../components/game/GameVerdict'
 import GameNameClue from '../components/game/GameNameClue'
 import Glyph from '../components/ui/Glyph'
 import ReadOnlyWritePage from '../components/ui/ReadOnlyWritePage'
 import { useCapabilities } from '../hooks/useCapabilities'
+import { useGameRound } from '../hooks/useGameRound'
 import { QRCodeSVG } from 'qrcode.react'
 
 // The host is a player too, so the round view doubles as their play screen:
 // clue + scan, with the answer behind a peek toggle so a playing host isn't
 // spoiled but a refereeing host can still nudge stuck guests (#244).
-type HostStep = 'waiting' | 'round' | 'camera' | 'analyzing' | 'result' | 'done'
-
 export default function GameHostPage() {
   const t = useT()
   const { code } = useParams<{ code: string }>()
   const navigate = useNavigate()
   const { canEdit } = useCapabilities()
-  const [state, setState] = useState<GameState | null>(null)
-  const [step, setStep] = useState<HostStep>('waiting')
-  const [advancing, setAdvancing] = useState(false)
+  const { state, step, notice, setNotice, submitting, lost, poll, apply, result, resultRound, toRound, openCamera, capture, pick } =
+    useGameRound(code)
+  const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
-  const [scanResult, setScanResult] = useState<AnswerResult | null>(null)
-  const [answerRevealed, setAnswerRevealed] = useState(false)
-  const [quizSubmitting, setQuizSubmitting] = useState(false)
+  // Tied to its round: left open it would give away the next plant.
+  const [revealedRound, setRevealedRound] = useState<number | null>(null)
   const [awarding, setAwarding] = useState<number | null>(null)
-  const [togglingPlaying, setTogglingPlaying] = useState(false)
-  const activeLang = useFloreren((s) => {
-    const user = s.users.find((u) => u.id === s.activeUserId)
-    return user?.language === 'en' ? 'en' : 'nl'
-  })
 
-  const poll = useCallback(async () => {
-    if (!code) return
-    try {
-      const s = await gameApi.getState(code)
-      setState(s)
-      if (s.session.status === 'active') {
-        setStep((prev) => (prev === 'waiting' ? 'round' : prev))
-      }
-      if (s.session.status === 'finished') setStep('done')
-    } catch {
-      // ignore transient errors
-    }
-  }, [code])
-
-  // Poll only while someone is looking. A phone face-down on the terrace kept
-  // asking for game state every two seconds; with nine players that is most of
-  // the load on the backend coming from screens nobody can see. Coming back
-  // polls once immediately, so you never sit a round behind.
-  useEffect(() => {
-    const interval = state?.session.pacing === 'race' ? 2000 : 3000
-    let id: number | undefined
-    const start = () => {
-      stop()
-      poll()
-      id = window.setInterval(poll, interval)
-    }
-    const stop = () => {
-      if (id !== undefined) window.clearInterval(id)
-      id = undefined
-    }
-    const onVisibility = () => (document.hidden ? stop() : start())
-    start()
-    document.addEventListener('visibilitychange', onVisibility)
-    return () => {
-      stop()
-      document.removeEventListener('visibilitychange', onVisibility)
-    }
-  }, [poll, state?.session.pacing])
+  // Someone who tried their own QR code on this phone holds a guest token for
+  // this game, and that one can't run it.
+  useEffect(() => { if (code && getGuest(code)) clearGuest() }, [code])
 
   const joinUrl = `${window.location.origin}/game?code=${code}`
 
-  async function handleStart() {
-    if (!code) return
-    setState(await gameApi.start(code))
-    setStep('round')
-  }
-
-  async function handleNext() {
-    if (!code || advancing) return
-    setAdvancing(true)
+  async function run(action: () => Promise<GameState>) {
+    if (busy) return
+    setBusy(true)
+    setNotice(null)
     try {
-      const s = await gameApi.next(code)
-      setState(s)
-      setScanResult(null)
-      setAnswerRevealed(false)
-      if (s.session.status === 'finished') setStep('done')
+      apply(await action())
+    } catch {
+      setNotice('failed')
+      await poll()
     } finally {
-      setAdvancing(false)
+      setBusy(false)
     }
   }
 
@@ -108,20 +60,6 @@ export default function GameHostPage() {
       // Already-correct players 400 here; the poll below resyncs regardless.
     } finally {
       setAwarding(null)
-    }
-  }
-
-  async function togglePlaying() {
-    if (!code || togglingPlaying) return
-    setTogglingPlaying(true)
-    try {
-      const playing = state?.my_player_id != null
-      setState(playing ? await gameApi.leave(code) : await gameApi.join(code))
-    } catch {
-      // The server refuses to empty a game; the next poll resyncs either way.
-      await poll()
-    } finally {
-      setTogglingPlaying(false)
     }
   }
 
@@ -140,39 +78,23 @@ export default function GameHostPage() {
       .catch(() => {})
   }
 
-  async function handleCapture(blob: Blob) {
-    if (!code) return
-    setStep('analyzing')
-    try {
-      const result = await gameApi.scan(code, blob, activeLang)
-      setScanResult(result)
-      setStep('result')
-      poll()
-    } catch {
-      setStep('round')
-    }
-  }
-
-  async function handleQuizPick(plantNameNl: string) {
-    if (!code || quizSubmitting) return
-    setQuizSubmitting(true)
-    try {
-      const result = await gameApi.answer(code, plantNameNl)
-      setScanResult(result)
-      setStep('result')
-      poll()
-    } catch {
-      // rejected — next poll resyncs
-    } finally {
-      setQuizSubmitting(false)
-    }
-  }
-
   // Hosting a game is an editor-only write surface (creating, starting and
   // advancing rounds all 403 a viewer server-side). A viewer reaching this
   // route directly sees the calm read-only notice instead of a broken host UI.
   if (!canEdit) {
     return <ReadOnlyWritePage onBack={() => navigate('/maps')} />
+  }
+
+  if (lost) {
+    return (
+      <div className="min-h-dvh bg-bg flex flex-col items-center justify-center p-6 text-center space-y-4">
+        <div className="text-text-muted/60"><Glyph name="leaf" size={44} /></div>
+        <p className="font-semibold text-text">{t.game.gameGone}</p>
+        <button onClick={() => navigate('/maps')} className="px-6 py-2.5 rounded-full bg-primary text-white text-sm font-semibold">
+          {t.game.backToMap}
+        </button>
+      </div>
+    )
   }
 
   if (!state) {
@@ -254,8 +176,8 @@ export default function GameHostPage() {
             grade, and the server refuses it anyway. */}
         {state.players.length > 1 && (
           <button
-            onClick={togglePlaying}
-            disabled={togglingPlaying}
+            onClick={() => code && run(() => (state.my_player_id != null ? gameApi.leave(code) : gameApi.join(code)))}
+            disabled={busy}
             className="text-xs text-text-muted underline underline-offset-4 disabled:opacity-50"
           >
             {state.my_player_id != null ? t.game.sitOut : t.game.joinIn}
@@ -272,9 +194,11 @@ export default function GameHostPage() {
        </div>
 
         <div className="flex flex-col gap-3 w-full max-w-xs mx-auto flex-shrink-0 pt-4">
+          <GameNoticeLine notice={notice} />
           <button
-            onClick={handleStart}
-            className="w-full py-3.5 rounded-xl bg-primary text-white font-semibold text-base transition-opacity"
+            onClick={() => code && run(() => gameApi.start(code))}
+            disabled={busy}
+            className="w-full py-3.5 rounded-xl bg-primary text-white font-semibold text-base transition-opacity disabled:opacity-60"
           >
             {t.game.startGame}
           </button>
@@ -291,7 +215,7 @@ export default function GameHostPage() {
 
   if (step === 'camera') {
     return (
-      <IdentifyCamera onCapture={(blob) => handleCapture(blob)} onCancel={() => setStep('round')} />
+      <IdentifyCamera liveOnly onCapture={(blob) => capture(blob)} onCancel={toRound} />
     )
   }
 
@@ -307,6 +231,8 @@ export default function GameHostPage() {
   const roundNum = state.session.current_round + 1
   const totalRounds = state.session.total_rounds
   const foundCount = state.players.filter((p) => p.answered_current_round).length
+  const answerRevealed = revealedRound === state.session.current_round
+  const hostLocked = Boolean(state.my_answer?.locked)
   const hostAnswered = Boolean(state.my_answer?.is_correct)
   // A host who has stepped out has no player row, so every control that would
   // scan or score on their behalf has to disappear with it — otherwise the
@@ -318,45 +244,9 @@ export default function GameHostPage() {
   const clueName = isEN && clue?.plant_name_en ? clue.plant_name_en : clue?.plant_name_nl
   const altName = isEN ? clue?.plant_name_nl : clue?.plant_name_en
 
-  if (step === 'result' && scanResult) {
+  if (step === 'result' && result) {
     return (
-      <div className="min-h-dvh bg-bg flex flex-col items-center justify-center p-6 text-center space-y-4">
-        {scanResult.is_correct ? (
-          <>
-            <div className="text-amber-500"><Glyph name="sparkle" size={52} /></div>
-            <p className="text-2xl font-bold text-text">{t.game.correct}</p>
-            <p className="text-primary font-semibold text-lg">
-              {t.game.pointsEarned.replace('{points}', String(scanResult.points_awarded))}
-            </p>
-          </>
-        ) : (
-          <>
-            <div className="text-text-muted/60"><Glyph name="leaf" size={44} /></div>
-            <p className="text-lg font-semibold text-text">{t.game.wrongScan}</p>
-            {scanResult.candidates && scanResult.candidates.length > 0 && (
-              <p className="text-sm text-text-muted italic">
-                {t.game.weSaw.replace('{name}', scanResult.candidates[0])}
-              </p>
-            )}
-          </>
-        )}
-        <div className="flex flex-col gap-2 w-full max-w-xs mt-4">
-          {!scanResult.is_correct && !logbookMode && (
-            <button
-              onClick={() => setStep('camera')}
-              className="px-6 py-2.5 rounded-full bg-primary text-white text-sm font-semibold"
-            >
-              {t.game.tryAgain}
-            </button>
-          )}
-          <button
-            onClick={() => setStep('round')}
-            className="px-6 py-2 text-sm text-text-muted hover:text-text transition-colors"
-          >
-            {t.game.backToRound}
-          </button>
-        </div>
-      </div>
+      <GameVerdict state={state} result={result} round={resultRound} onAgain={openCamera} onContinue={toRound} />
     )
   }
 
@@ -374,8 +264,8 @@ export default function GameHostPage() {
             key={state.session.current_round}
             state={state}
             locked={Boolean(state.my_answer)}
-            submitting={quizSubmitting}
-            onPick={handleQuizPick}
+            submitting={submitting || !hostIsPlaying}
+            onPick={pick}
           />
         )}
 
@@ -409,9 +299,11 @@ export default function GameHostPage() {
           <div className="flex items-center justify-center gap-2 py-2.5 rounded-xl bg-green-500/10 text-green-600 text-sm font-semibold">
             <Glyph name="check" size={16} strokeWidth={2.4} /> {t.game.correctScan}
           </div>
+        ) : hostLocked ? (
+          <p className="text-center text-sm font-semibold text-red-500">{t.game.lockedOutBody}</p>
         ) : (
           <button
-            onClick={() => setStep('camera')}
+            onClick={openCamera}
             className="w-full py-3.5 rounded-2xl bg-primary text-white font-semibold text-base"
           >
             {t.game.scanButton}
@@ -422,7 +314,7 @@ export default function GameHostPage() {
         {photoMode && clue && (
           <div className="bg-primary/10 rounded-xl px-4 py-3">
             <button
-              onClick={() => setAnswerRevealed((v) => !v)}
+              onClick={() => setRevealedRound(answerRevealed ? null : state.session.current_round)}
               className="flex items-center gap-1.5 text-xs text-primary/70 font-mono uppercase tracking-widest"
             >
               <Glyph name="eye" size={13} />
@@ -472,13 +364,14 @@ export default function GameHostPage() {
 
       </div>
 
-      <div className="p-6 pt-4 max-w-md mx-auto w-full flex-shrink-0">
+      <div className="p-6 pt-4 max-w-md mx-auto w-full flex-shrink-0 space-y-3">
+        <GameNoticeLine notice={notice} />
         <button
-          onClick={handleNext}
-          disabled={advancing}
+          onClick={() => code && run(() => gameApi.next(code, state.session.current_round))}
+          disabled={busy}
           className="w-full py-3 rounded-xl bg-primary text-white font-semibold text-sm disabled:opacity-60 transition-opacity"
         >
-          {advancing
+          {busy
             ? t.common.loading
             : roundNum === totalRounds
               ? t.game.endGame
