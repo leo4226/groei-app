@@ -318,6 +318,13 @@ export const nl: Translations = {
       saving: 'Opslaan...',
       unsaved: 'Niet opgeslagen',
     },
+    unreadable: 'De opgeslagen layout van deze kaart kon niet worden gelezen. Bewerken is geblokkeerd, zodat hij niet wordt overschreven.',
+    saveFailed: {
+      title: 'Je wijzigingen zijn niet opgeslagen',
+      body: 'Floreren kon deze layout niet opslaan. Controleer je verbinding en probeer het opnieuw. Je werk staat er nog.',
+      keepEditing: 'Verder bewerken',
+      leave: 'Verlaten zonder opslaan',
+    },
     readOnlyTitle: 'Layout bewerken is voor bewerkers',
     readOnlyBody: 'Je kunt deze kaart bekijken, maar alleen bewerkers kunnen de layout aanpassen.',
     zoom: {
@@ -1370,6 +1377,7 @@ export const nl: Translations = {
     errorInvalid: 'Iets in dit formulier werd niet geaccepteerd. Controleer de datums en getallen en probeer het opnieuw.',
     errorAuth: 'Je sessie is verlopen. Log opnieuw in — wat je hebt ingevuld blijft staan.',
     errorServer: 'De server kon deze plant niet opslaan. Er is niets verloren — probeer het zo nog eens.',
+    errorPhoto: 'Je plant is opgeslagen, maar de foto is niet geüpload. Probeer het opnieuw om alleen de foto toe te voegen, of ga terug en voeg hem later toe.',
     errorNetwork: 'Kon Floreren niet bereiken. Controleer je verbinding en probeer het opnieuw — je invoer staat er nog.',
     speciesFromPrefill: (latin: string) => `Uit de bibliotheek: ${latin}`,
     substrateOptions: ['Orchideeënbast', 'Universeel', 'Kokosvezel', 'Perliet', 'Sphagnum', 'Akadama', 'Kalkrijk', 'Zandig', '+ Anders'],

@@ -75,6 +75,7 @@ type Action =
   | { type: 'SET_ZONE_TYPE'; zoneType: ZoneStyleType }
   | { type: 'SET_SCALE'; pxPerM: number }
   | { type: 'MARK_CLEAN' }
+  | { type: 'MARK_DIRTY' }
   | { type: 'ADD_WALL_ELEMENT'; element: WallElement }
   | { type: 'UPDATE_WALL_ELEMENT'; id: string; updates: Partial<WallElement> }
   | { type: 'DELETE_WALL_ELEMENT'; id: string }
@@ -217,6 +218,8 @@ function reducer(state: EditorState, action: Action): EditorState {
       return { ...state, scalePxPerM: action.pxPerM, isDirty: true }
     case 'MARK_CLEAN':
       return { ...state, isDirty: false }
+    case 'MARK_DIRTY':
+      return { ...state, isDirty: true }
     case 'ADD_WALL_ELEMENT':
       return {
         ...state,
@@ -445,6 +448,11 @@ export function useEditorState() {
     dispatch({ type: 'MARK_CLEAN' })
   }, [])
 
+  /** Loaded content that never reached the server still has to be saved. */
+  const markDirty = useCallback(() => {
+    dispatch({ type: 'MARK_DIRTY' })
+  }, [])
+
   const addWallElement = useCallback(
     (
       zoneId: string,
@@ -555,6 +563,7 @@ export function useEditorState() {
     setZoneType,
     setScalePxPerM,
     markClean,
+    markDirty,
     addWallElement,
     updateWallElement,
     deleteWallElement,

@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback, useEffect, useRef } from 'react'
 import type { MapDetail, MapPlant, MapObject, GroundZone, SecondaryMarker } from '../types'
 import { maps, groundZones as groundZonesApi, plants as plantsApi, objects as objectsApi } from '../api/client'
 import { readCache, writeCache } from '../store/deviceCache'
@@ -65,7 +65,15 @@ export function useMapData(slug: string): UseMapDataReturn {
     setGroundZones(cached?.groundZones ?? [])
   }
 
+  // Only the newest request for the map on screen may fill the page. Otherwise
+  // switching from a slow map to a fast one ends with the slow one's answer,
+  // and so does "undo" from a map that was left in the meantime.
+  const latestRequest = useRef(0)
+  const currentSlug = useRef(slug)
+
   const refresh = useCallback(async () => {
+    if (slug !== currentSlug.current) return
+    const request = ++latestRequest.current
     setLoading(true)
     try {
       const [mapDetail, items, zones] = await Promise.all([
@@ -73,6 +81,7 @@ export function useMapData(slug: string): UseMapDataReturn {
         maps.items(slug),
         groundZonesApi.list(slug),
       ])
+      if (request !== latestRequest.current) return
       setMap(mapDetail)
       setPlants(items.plants)
       setObjects(items.objects)
@@ -88,13 +97,14 @@ export function useMapData(slug: string): UseMapDataReturn {
     } catch (err) {
       console.error('Failed to load map data:', err)
     } finally {
-      setLoading(false)
+      if (request === latestRequest.current) setLoading(false)
     }
   }, [slug])
 
   useEffect(() => {
+    currentSlug.current = slug
     refresh()
-  }, [refresh])
+  }, [slug, refresh])
 
   const patchPlant = useCallback((plantId: number, patch: Partial<MapPlant>) => {
     setPlants((prev) => prev.map((p) => (p.id === plantId ? { ...p, ...patch } : p)))

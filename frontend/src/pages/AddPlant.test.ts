@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   locationState: null as unknown,
   me: null as AccountMe | null,
+  addPlant: vi.fn(),
+  uploadPhoto: vi.fn(),
 }))
 
 vi.mock('react-router-dom', () => ({
@@ -27,8 +29,8 @@ vi.mock('../store/useFloreren', () => ({
     const store: Record<string, unknown> = {
       maps: [],
       plants: [],
-      addPlant: vi.fn(),
-      uploadPhoto: vi.fn(),
+      addPlant: mocks.addPlant,
+      uploadPhoto: mocks.uploadPhoto,
       users: [],
       activeUserId: null,
       me: mocks.me,
@@ -36,6 +38,8 @@ vi.mock('../store/useFloreren', () => ({
     return selector ? selector(store) : store
   },
 }))
+
+vi.mock('../utils/compressImage', () => ({ compressImage: async (file: File) => file }))
 
 vi.mock('../api/client', () => ({
   icons: { catalog: vi.fn().mockResolvedValue([]) },
@@ -124,5 +128,29 @@ describe('AddPlant — capability rendering', () => {
     expect(back).toBeDefined()
     act(() => back!.click())
     expect(mocks.navigate).toHaveBeenCalledWith('/plants')
+  })
+
+  it('sends only the photo again when the plant was already saved', async () => {
+    mocks.locationState = { from: 'manual', prefill: { name: 'Rose' } }
+    mocks.addPlant.mockResolvedValue({ id: 7 })
+    mocks.uploadPhoto.mockRejectedValueOnce(new TypeError('offline')).mockResolvedValueOnce(undefined)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    URL.createObjectURL = () => 'blob:photo'
+    await render()
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!
+    Object.defineProperty(input, 'files', { value: [new File(['x'], 'rose.jpg', { type: 'image/jpeg' })] })
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })) })
+    const submit = () => act(async () => {
+      container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+
+    await submit()
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Your plant is saved')
+    expect(mocks.navigate).not.toHaveBeenCalled()
+    await submit()
+
+    expect(mocks.addPlant).toHaveBeenCalledTimes(1)
+    expect(mocks.uploadPhoto).toHaveBeenCalledTimes(2)
+    expect(mocks.navigate).toHaveBeenCalled()
   })
 })
