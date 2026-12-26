@@ -96,7 +96,7 @@ export function useCalendarActions(
     if (!event.plant_id) return
     setSaving(event.id)
     try {
-      const result = await markCareDone(event.plant_id, event.type)
+      const result = await markCareDone(event.plant_id, event.type, undefined, undefined, event.schedule_id ?? undefined)
       setDoneIds(previous => new Set([...previous, event.id]))
       setCompletion({
         kind: 'plant',
@@ -192,7 +192,7 @@ export function useCalendarActions(
     setCompletion(null)
     setSaving(event.id)
     try {
-      await skipCare(event.plant_id, event.type)
+      await skipCare(event.plant_id, event.type, event.schedule_id ?? undefined)
       setDoneIds(previous => new Set([...previous, event.id]))
     } catch (error) {
       console.error('skipCare failed:', error)

@@ -1810,6 +1810,7 @@ export type Translations = {
     sheetAllGoodGlobal: string                   // "Alles goed in je tuinen"
     sheetOtherGardenHint: string                 // "in een andere tuin"
     careDone: string                             // "Klaar" — mark care done
+    careNotSaved: (n: number) => string
     careSkip: string                             // "Overslaan" — skip care
     careDoneAll: string                          // "Alles klaar" — bulk-complete a care action
     sheetNeedsAttention: string                  // "Nu nodig" — heading for due/overdue care

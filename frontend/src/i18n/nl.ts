@@ -1808,6 +1808,7 @@ export const nl: Translations = {
     sheetAllGoodGlobal: 'Alles goed in je tuinen',
     sheetOtherGardenHint: 'in een andere tuin',
     careDone: 'Klaar',
+    careNotSaved: (n) => `${n} niet opgeslagen`,
     careSkip: 'Overslaan',
     careDoneAll: 'Alles klaar',
     sheetNeedsAttention: 'Nu nodig',
