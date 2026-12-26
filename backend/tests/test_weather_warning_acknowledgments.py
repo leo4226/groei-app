@@ -275,8 +275,8 @@ async def test_expired_stored_warning_state_is_not_projected(
             "temp": {
                 "days": [{
                     "date": "2026-07-29",
-                    "min_temp_c": 15,
-                    "max_temp_c": 22,
+                    "min": 15,
+                    "max": 22,
                 }],
             },
         }

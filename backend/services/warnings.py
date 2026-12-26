@@ -10,12 +10,20 @@ import hashlib
 from typing import Literal
 
 def _as_date(val):
-    """Handle both date objects (asyncpg) and ISO strings (SQLite)."""
+    """The garden's calendar day, whatever the driver returned.
+
+    DATE columns arrive as dates and TIMESTAMP columns (`last_done`) as
+    datetimes. A datetime *is* a date to `isinstance`, but subtracting one from
+    a date raises, so it has to be converted first. SQLite returns ISO strings.
+    """
+    if isinstance(val, datetime):
+        return to_local_date(val)
     if isinstance(val, date):
         return val
-    return date.fromisoformat(val)
+    return date.fromisoformat(str(val)[:10])
 
 
+from services.local_time import to_local_date
 from services.scheduling import calculate_effective_interval
 from services.care_profile import (
     environment_for_plant as _environment_for_plant,
@@ -389,12 +397,8 @@ def _as_watering_date(value) -> date | None:
     """
     if value is None:
         return None
-    if isinstance(value, datetime):
-        return value.date()
-    if isinstance(value, date):
-        return value
     try:
-        return date.fromisoformat(str(value)[:10])
+        return _as_date(value)
     except ValueError:
         return None
 

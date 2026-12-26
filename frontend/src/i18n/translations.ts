@@ -1023,6 +1023,7 @@ export type Translations = {
     statSchedules: string     // masthead stat label: nr of care schedules
     statSunHours: string      // masthead stat label: sun hours per day
     signalsHeading: string  // section header above warnings + this month's actions
+    signalsFailed: string
     copyPlant: string
     yearCalendar: string
     care: string

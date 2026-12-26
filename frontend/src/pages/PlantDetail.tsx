@@ -83,10 +83,18 @@ function PlantCareSignals({ plantId, phenology, waterSchedule }: {
   waterSchedule?: { last_done: string | null; interval_days: number }
 }) {
   const [warningState, setWarningState] = useState<PlantWarningStateOut | null>(null)
+  const [failed, setFailed] = useState(false)
   const t = useT()
 
   useEffect(() => {
-    plantsApi.warnings(plantId).then(setWarningState).catch(() => {})
+    let current = true
+    plantsApi.warnings(plantId)
+      .then((state) => { if (current) { setWarningState(state); setFailed(false) } })
+      .catch((error) => {
+        console.error('Plant warnings failed:', error)
+        if (current) setFailed(true)
+      })
+    return () => { current = false }
   }, [plantId])
 
   const currentMonth = new Date().getMonth() + 1
@@ -104,7 +112,7 @@ function PlantCareSignals({ plantId, phenology, waterSchedule }: {
     t.locale ?? 'nl-NL',
   )
 
-  if (warnings.length === 0 && displayActions.length === 0) return null
+  if (warnings.length === 0 && displayActions.length === 0 && !failed) return null
 
   // One card: what needs attention, and what to do about it. These were three
   // separately-styled blocks — a warning strip, a bordered "what can you do"
@@ -114,6 +122,10 @@ function PlantCareSignals({ plantId, phenology, waterSchedule }: {
   return (
     <Section title={t.plantDetail.signalsHeading}>
       <div className="card overflow-hidden">
+        {/* Silence here reads as "nothing needs attention", so say so. */}
+        {failed && (
+          <p role="alert" className="px-3.5 py-3 text-sm text-text-muted">{t.plantDetail.signalsFailed}</p>
+        )}
         {warnings.map((w, i) => (
           <div
             key={i}
