@@ -9,6 +9,8 @@ type Props = {
   candidates: PlantIdCandidate[]
   confidence: IdentifyConfidence
   capturedThumbnailUrl: string | null
+  /** Something that went wrong while these results stayed usable. */
+  notice?: string | null
   source: string                     // "bioclip" or "plantnet"
   lang: 'nl' | 'en'                 // active user language
   onChoose: (candidate: PlantIdCandidate) => void
@@ -31,7 +33,7 @@ const CHIP_COLOR: Record<IdentifyConfidence, string> = {
  * candidate rows to compare against it, verification aids below, and one row
  * of actions. Sized to fit a phone viewport without scrolling. */
 export function IdentifyResults({
-  candidates, confidence, capturedThumbnailUrl, source, lang,
+  candidates, confidence, capturedThumbnailUrl, notice, source, lang,
   onChoose, onRetry, onManualFallback, onTryPlantnet, onLogSighting,
 }: Props) {
   const t = useT()
@@ -96,6 +98,12 @@ export function IdentifyResults({
       </div>
     </div>
   )
+
+  const noticeLine = notice ? (
+    <p role="alert" className="mb-2 mt-3 rounded-lg border border-border bg-surface px-3 py-2 text-[13px] leading-snug text-text">
+      {notice}
+    </p>
+  ) : null
 
   const photoLightbox = photoOpen && capturedThumbnailUrl ? (
     <div
@@ -164,6 +172,7 @@ export function IdentifyResults({
       <div className="fixed inset-0 z-[60] flex flex-col bg-bg">
         <div className="mx-auto w-full max-w-md min-h-0 flex-1 overflow-y-auto px-4 pt-[max(env(safe-area-inset-top,0px),20px)]">
           {header}
+          {noticeLine}
           <p className="mb-1 mt-3 font-heading text-[17px] font-medium text-text">{t.identify.noMatch.title}</p>
           <p className="m-0 text-[13.5px] leading-snug text-text-soft">{bodyText}</p>
           {verifyAndSafety}
@@ -189,6 +198,7 @@ export function IdentifyResults({
     <div className="fixed inset-0 z-[60] flex flex-col bg-bg">
       <div className="mx-auto w-full max-w-md min-h-0 flex-1 overflow-y-auto px-4 pt-[max(env(safe-area-inset-top,0px),20px)]">
         {header}
+        {noticeLine}
 
         {/* One short line of context under the chip, replacing the old banner. */}
         <p className="mb-3 mt-1 text-[12px] leading-snug text-text-soft">{confidenceSummary.body}</p>
@@ -202,6 +212,8 @@ export function IdentifyResults({
               : c.common_names_en[0] || c.common_names_nl[0] || c.scientific_name
             const isTop = idx === 0
             const weed = matchWeed(c.scientific_name)
+            // The field guide only has Dutch names.
+            const weedName = weed && lang === 'nl' ? weed.common_name_nl : commonName
             return (
               <div key={c.scientific_name} className="flex flex-col gap-1.5">
                 <button
@@ -237,11 +249,11 @@ export function IdentifyResults({
                 {weed && (
                   <div className="mx-3 -mt-0.5 flex items-center justify-between gap-2 rounded-r border-l-2 border-red-300 bg-red-50 px-3 py-2">
                     <div className="min-w-0 text-xs text-text-muted">
-                      <span className="font-medium text-text">{weed.common_name_nl}</span>
+                      <span className="font-medium text-text">{weedName}</span>
                       {weed.places.length > 0 && <span className="truncate"> · {weed.places.join(', ')}</span>}
                     </div>
                     <button
-                      onClick={(e) => { e.stopPropagation(); onLogSighting(weed.id, weed.common_name_nl) }}
+                      onClick={(e) => { e.stopPropagation(); onLogSighting(weed.id, weedName) }}
                       className="inline-flex flex-none cursor-pointer items-center gap-1.5 rounded-full border-none bg-primary px-3 py-1.5 text-xs font-medium text-white"
                     >
                       <Glyph name="pin" size={13} />

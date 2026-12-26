@@ -6,7 +6,10 @@ import json
 import time
 from database import db_dep
 from auth import get_current_account, require_editor
+from starlette.concurrency import run_in_threadpool
+
 from models import WeedSightingCreate, WeedSightingOut
+from services.local_time import local_today
 from services.storage import build_storage_from_env, Storage
 from services.uploads import decode_image_data_url, extension_for, storage_key
 
@@ -68,7 +71,7 @@ def _build_sighting(row) -> WeedSightingOut:
         latin_name=row["latin_name"],
         removal_difficulty=_removal_difficulty(row.get("removal_json")),
         map_id=row["map_id"], map_x=row["map_x"], map_y=row["map_y"],
-        notes=row.get("notes"), sighted_at=row["sighted_at"],
+        notes=row.get("notes"), sighted_at=str(row["sighted_at"]),
         photo_url=row.get("photo_url"), created_at=row.get("created_at"),
     )
 
@@ -140,7 +143,7 @@ async def get_sighting(sighting_id: int, db=Depends(db_dep), account=Depends(get
         latin_name=row["latin_name"],
         removal_difficulty=_removal_difficulty(row.get("removal_json")),
         map_id=row["map_id"], map_x=row["map_x"], map_y=row["map_y"],
-        notes=row.get("notes"), sighted_at=row["sighted_at"],
+        notes=row.get("notes"), sighted_at=str(row["sighted_at"]),
         photo_url=row.get("photo_url"), created_at=row.get("created_at"),
         ecology_data=ecology_data,
         fun_fact_nl=row.get("interesting"), fun_fact_en=None,
@@ -171,12 +174,12 @@ async def create_sighting(body: WeedSightingCreate, db=Depends(db_dep), account=
             data, content_type = decoded
             try:
                 key = storage_key("field-observations", extension_for(content_type))
-                photo_url = storage.put(key, data, content_type)
+                photo_url = await run_in_threadpool(storage.put, key, data, content_type)
             except Exception:
                 logger.warning("Weed sighting photo upload failed")
     cursor = await db.execute(
         "INSERT INTO weed_sightings (weed_id, map_id, map_x, map_y, notes, sighted_at, photo_url) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (body.weed_id, body.map_id, body.map_x, body.map_y, body.notes, body.sighted_at, photo_url),
+        (body.weed_id, body.map_id, body.map_x, body.map_y, body.notes, body.sighted_at or local_today(), photo_url),
     )
     await db.commit()
     sighting_id = cursor.lastrowid

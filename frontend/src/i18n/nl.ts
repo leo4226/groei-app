@@ -1432,6 +1432,9 @@ export const nl: Translations = {
       capture: 'Foto maken',
       cancel: 'Annuleren',
       noAccess: 'Geen toegang tot camera',
+      choosePhoto: 'Kies een foto',
+      readingPhoto: 'Foto laden…',
+      unreadablePhoto: 'Deze foto kan niet gelezen worden. Kies een andere.',
       hint: 'Eén blad of bloem van dichtbij, bij goed licht',
       hintDismiss: 'Tip sluiten',
       retakeTipNoMatch: 'Ga dichterbij — vul het beeld met één blad of bloem',
@@ -2131,6 +2134,8 @@ export const nl: Translations = {
       confirm: 'Opslaan in veldjournaal',
       cancel: 'Annuleren',
       saved: 'Opgeslagen!',
+      saveFailed: 'Opslaan is niet gelukt. Probeer het opnieuw.',
+      noMaps: 'Je hebt nog geen buitenkaart om dit op te zetten.',
     },
     errorService: 'Kon de herkenningsdienst niet bereiken.',
     sightingsList: {

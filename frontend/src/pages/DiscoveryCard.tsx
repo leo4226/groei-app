@@ -33,6 +33,8 @@ type RouteState = {
    * and runs the identify commit itself, filling species details as they
    * arrive instead of holding the user on a wait screen. */
   pendingCommit?: boolean
+  /** The journal entry this card already became. */
+  savedId?: number
 }
 
 type GardenFit = { map_id: number; map_name: string; sun_fit: string | null; reason: string }
@@ -61,7 +63,7 @@ export default function DiscoveryCard() {
   const [gardenFits, setGardenFits] = useState<GardenFit[] | null>(null)
   const [gardenFitLoading, setGardenFitLoading] = useState(false)
   const [showGardenFit, setShowGardenFit] = useState(false)
-  const [savedId, setSavedId] = useState<number | null>(null)
+  const [savedId, setSavedId] = useState<number | null>(state?.savedId ?? null)
   const [saving, setSaving] = useState(false)
   const [shared, setShared] = useState(false)
   const [saveError, setSaveError] = useState(false)
@@ -182,6 +184,11 @@ export default function DiscoveryCard() {
         location_lon: geo.lon,
       })
       setSavedId(result.id)
+      // Kept with the page, so coming back or reloading doesn't save it twice.
+      navigate('/plants/discovery', {
+        replace: true,
+        state: { ...state, candidate, pendingCommit: false, savedId: result.id },
+      })
     } catch {
       setSaveError(true)
     }

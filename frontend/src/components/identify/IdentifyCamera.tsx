@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useT } from '../../context/LanguageContext'
+import { compressImage } from '../../utils/compressImage'
+import Glyph from '../ui/Glyph'
 import { SAFE_INSET_STYLE } from '../safeAreaLayout'
 
 export type RetakeReason = 'no-match' | 'low-confidence' | 'none'
@@ -15,12 +17,22 @@ const MIN_ZOOM = 1
 const MAX_ZOOM = 4
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
+function readDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(blob)
+  })
+}
+
 export function IdentifyCamera({ onCapture, onCancel, retakeReason = 'none', title }: Props) {
   const t = useT()
   const rootRef = useRef<HTMLDivElement | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [fileState, setFileState] = useState<'idle' | 'reading' | 'unreadable'>('idle')
   const [hintDismissed, setHintDismissed] = useState(false)
 
   // Digital zoom: we scale the video preview and crop the capture to match.
@@ -146,6 +158,32 @@ export function IdentifyCamera({ onCapture, onCancel, retakeReason = 'none', tit
     )
   }
 
+  // The other way in: a photo taken earlier, or a device without a camera.
+  async function pickFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    e.target.value = ''  // so the same photo can be picked again
+    if (!file) return
+    setFileState('reading')
+    try {
+      const blob = await compressImage(file)
+      onCapture(blob, await readDataUrl(blob))
+    } catch {
+      setFileState('unreadable')
+    }
+  }
+
+  const reading = fileState === 'reading'
+  const fileInput = (
+    <input
+      type="file"
+      accept="image/*"
+      aria-label={reading ? t.identify.camera.readingPhoto : t.identify.camera.choosePhoto}
+      className="sr-only"
+      disabled={reading}
+      onChange={(e) => void pickFile(e)}
+    />
+  )
+
   return (
     <div
       ref={rootRef}
@@ -160,7 +198,13 @@ export function IdentifyCamera({ onCapture, onCancel, retakeReason = 'none', tit
       <div className="flex-1 flex items-center justify-center overflow-hidden relative pt-16 pb-32">
         {error ? (
           <div className="text-white text-center px-8 py-4">
-            <p>{error}</p>
+            <p className="mb-4">{error}</p>
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-white/15 px-4 py-2.5 text-sm font-medium text-white focus-within:ring-2 focus-within:ring-white">
+              <Glyph name="image" size={17} />
+              {reading ? t.identify.camera.readingPhoto : t.identify.camera.choosePhoto}
+              {fileInput}
+            </label>
+            {fileState === 'unreadable' && <p role="alert" className="mt-4 text-sm">{t.identify.camera.unreadablePhoto}</p>}
           </div>
         ) : (
           <>
@@ -183,7 +227,16 @@ export function IdentifyCamera({ onCapture, onCancel, retakeReason = 'none', tit
                 targeted tip; a fresh open shows the dismissible close-up/light
                 hint. Sits above the shutter so it never collides with the top
                 chrome or the zoom badge. */}
-            {retakeReason === 'no-match' || retakeReason === 'low-confidence' ? (
+            {fileState === 'unreadable' ? (
+              <div
+                className="fixed inset-x-0 flex justify-center px-6 pointer-events-none z-10"
+                style={{ bottom: 'calc(env(safe-area-inset-bottom) + 10.5rem)' }}
+              >
+                <span role="alert" className="px-3 py-1.5 rounded-full bg-black/50 text-white text-xs text-center max-w-full">
+                  {t.identify.camera.unreadablePhoto}
+                </span>
+              </div>
+            ) : retakeReason === 'no-match' || retakeReason === 'low-confidence' ? (
               <div
                 className="fixed inset-x-0 flex justify-center px-6 pointer-events-none z-10"
                 style={{ bottom: 'calc(env(safe-area-inset-bottom) + 10.5rem)' }}
@@ -221,6 +274,14 @@ export function IdentifyCamera({ onCapture, onCancel, retakeReason = 'none', tit
                 className="w-16 h-16 rounded-full bg-white border-4 border-gray-300 active:scale-95 transition-transform pointer-events-auto"
               />
             </div>
+            {/* Beside the shutter; the bottom menu covers anything lower. */}
+            <label
+              className={`fixed left-[calc(50%-7.5rem)] flex h-12 w-12 cursor-pointer items-center justify-center rounded-full bg-white/20 text-white focus-within:ring-2 focus-within:ring-white ${reading ? 'animate-pulse' : ''}`}
+              style={{ bottom: 'calc(env(safe-area-inset-bottom) + 6rem)' }}
+            >
+              <Glyph name="image" size={22} />
+              {fileInput}
+            </label>
           </>
         )}
       </div>

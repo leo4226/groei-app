@@ -1,16 +1,17 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { useT } from '../context/LanguageContext'
-import { plants as plantsApi, maps as mapsApi, apiRequest } from '../api/client'
+import { plants as plantsApi, apiRequest } from '../api/client'
 import { IdentifyCamera, type RetakeReason } from '../components/identify/IdentifyCamera'
 import { IdentifyResults } from '../components/identify/IdentifyResults'
 import { WeedSightingSheet } from '../components/identify/WeedSightingSheet'
 import Glyph from '../components/ui/Glyph'
 import AppLoadingView from '../components/ui/AppLoadingView'
 import ReadOnlyWritePage from '../components/ui/ReadOnlyWritePage'
+import { userFacingError } from '../utils/userFacingError'
 import { useCapabilities } from '../hooks/useCapabilities'
 import { identifyEnrichmentLoadingCopy } from '../components/identify/identifyLoadingCopy'
-import type { PlantIdCandidate, IdentifyConfidence } from '../types'
+import type { PlantIdCandidate, IdentifyConfidence, IdentifyResponse } from '../types'
 
 type ResultsState = {
   candidates: PlantIdCandidate[]
@@ -20,6 +21,8 @@ type ResultsState = {
   source: string
   /** Links the eventual commit back to this identify attempt (#866 phase 3). */
   identifyId?: number | null
+  /** A second opinion that failed: these results are still good. */
+  notice?: string
 }
 
 type CapturedPhoto = { blob: Blob; dataUrl: string }
@@ -29,15 +32,26 @@ type Step =
   | { kind: 'review'; photos: CapturedPhoto[] }
   | { kind: 'identifying'; thumbnail: string }
   | ({ kind: 'results' } & ResultsState)
-  | ({ kind: 'destination'; candidate: PlantIdCandidate; from: ResultsState })
+  | ({ kind: 'destination'; candidate: PlantIdCandidate; from: ResultsState; notice?: string })
   | { kind: 'enriching' }
   | ({ kind: 'sighting'; weedId: number; weedName: string; from: ResultsState })
-  | { kind: 'error'; message: string; thumbnail: string | null }
+  | { kind: 'error'; message: string; photos: CapturedPhoto[] }
 
 type ScanDestination = 'journal' | 'garden'
 
 const MAX_PHOTOS = 3
 
+function toResults(resp: IdentifyResponse, photo: CapturedPhoto, source: string): Step {
+  return {
+    kind: 'results',
+    candidates: resp.candidates,
+    confidence: resp.confidence ?? (resp.low_confidence ? 'low' : 'high'),
+    thumbnail: photo.dataUrl,
+    capturedBlob: photo.blob,
+    source: resp.source ?? source,
+    identifyId: resp.identify_id ?? null,
+  }
+}
 
 export function IdentifyPlantPage() {
   const t = useT()
@@ -52,14 +66,14 @@ export function IdentifyPlantPage() {
   // upfront third-party consent gate. PlantNet is opt-in via the fallback button
   // on the results screen; the confirm there names the third party explicitly.
   const [step, setStep] = useState<Step>({ kind: 'camera', photos: [] })
-  const [capturedPhotoDataUrl, setCapturedPhotoDataUrl] = useState<string | null>(null)
   const { canEdit } = useCapabilities()
-  const mapSlug = routeState?.mapSlug ?? null
+
+  // An answer that comes in after leaving must not pull the person back here.
+  const here = useRef(true)
   useEffect(() => {
-    if (!mapSlug) return
-    mapsApi.biodiversity(mapSlug)
-      .catch(() => {})
-  }, [mapSlug])
+    here.current = true
+    return () => { here.current = false }
+  }, [])
 
   // Prewarm: the Fly machine sleeps at idle (~9s cold start). Firing a
   // throwaway ping when the camera opens means the backend is awake by the
@@ -68,9 +82,18 @@ export function IdentifyPlantPage() {
 
   useEffect(() => {
     if (!navigator.onLine) {
-      setStep({ kind: 'error', message: t.identify.errorOffline, thumbnail: null })
+      setStep({ kind: 'error', message: t.identify.errorOffline, photos: [] })
     }
   }, [t])
+
+  /** The server words these three in the reader's language; the rest is for logs. */
+  function errorText(e: unknown): string {
+    if (!navigator.onLine) return t.identify.errorOffline
+    const { status, outage, message } = e as { status?: number; outage?: string; message?: string }
+    if (status === 503 && !outage) return t.identify.errorQuota
+    if ((status === 400 || status === 429) && message) return message
+    return userFacingError(e, t.identify.errorService)
+  }
 
   function handleChoose(candidate: PlantIdCandidate) {
     if (step.kind !== 'results') return
@@ -78,8 +101,10 @@ export function IdentifyPlantPage() {
   }
 
   async function handleDestination(destination: ScanDestination) {
-    if (step.kind !== 'destination' || !capturedPhotoDataUrl) return
-    const candidate = step.candidate
+    if (step.kind !== 'destination') return
+    // The photo shown with the results is the one that gets saved.
+    const { candidate, from } = step
+    const photo = from.thumbnail
     const commonName = activeLang === 'en'
       ? candidate.common_names_en?.[0] ?? candidate.common_names_nl?.[0] ?? candidate.scientific_name
       : candidate.common_names_nl?.[0] ?? candidate.common_names_en?.[0] ?? candidate.scientific_name
@@ -95,11 +120,11 @@ export function IdentifyPlantPage() {
             common_name: commonName,
             common_name_nl: candidate.common_names_nl?.[0] ?? commonName,
           },
-          thumbnail: capturedPhotoDataUrl,
+          thumbnail: photo,
           destination: 'journal',
           pendingCommit: true,
-          identifyId: step.from.identifyId ?? null,
-          chosenSource: candidate.source ?? step.from.source,
+          identifyId: from.identifyId ?? null,
+          chosenSource: candidate.source ?? from.source,
         },
       })
       return
@@ -108,11 +133,13 @@ export function IdentifyPlantPage() {
     setStep({ kind: 'enriching' })
     try {
       const commitResult = await plantsApi.commitIdentify(
-        candidate.scientific_name, capturedPhotoDataUrl, activeLang,
-        { identifyId: step.from.identifyId, chosenSource: candidate.source ?? step.from.source },
+        candidate.scientific_name, photo, activeLang,
+        { identifyId: from.identifyId, chosenSource: candidate.source ?? from.source },
       )
+      if (!here.current) return
       navigate('/plants/add', { state: { prefill: commitResult, from: 'identify' } })
     } catch (e) {
+      if (!here.current) return
       // 404 = species not found; the api client attaches the HTTP status so we
       // don't have to string-match the (localized) error message.
       const isNotFound = e instanceof Error && (e as Error & { status?: number }).status === 404
@@ -125,11 +152,7 @@ export function IdentifyPlantPage() {
         })
         return
       }
-      setStep({
-        kind: 'error',
-        message: t.identify.errorService,
-        thumbnail: capturedPhotoDataUrl,
-      })
+      setStep({ kind: 'destination', candidate, from, notice: errorText(e) })
     }
   }
 
@@ -157,7 +180,6 @@ export function IdentifyPlantPage() {
           : 'none'
       : 'none'
     setStep({ kind: 'camera', photos: [], retakeReason })
-    setCapturedPhotoDataUrl(null)
   }
 
   async function handleTryPlantnet() {
@@ -167,20 +189,9 @@ export function IdentifyPlantPage() {
     setStep({ kind: 'identifying', thumbnail: step.thumbnail })
     try {
       const resp = await plantsApi.identifyPlantnet(step.capturedBlob, activeLang)
-      setStep({
-        kind: 'results',
-        candidates: resp.candidates,
-        confidence: resp.confidence ?? (resp.low_confidence ? 'low' : 'high'),
-        thumbnail: step.thumbnail,
-        capturedBlob: step.capturedBlob,
-        source: resp.source ?? 'plantnet',
-        identifyId: resp.identify_id ?? null,
-      })
+      setStep(toResults(resp, { blob: step.capturedBlob, dataUrl: step.thumbnail }, 'plantnet'))
     } catch (e) {
-      const message = e instanceof Error && e.message
-        ? e.message
-        : t.identify.errorService
-      setStep({ kind: 'error', message, thumbnail: step.thumbnail })
+      setStep({ ...step, notice: errorText(e) })
     }
   }
 
@@ -198,27 +209,12 @@ export function IdentifyPlantPage() {
   }
 
   async function submitIdentify(photos: CapturedPhoto[]) {
-    const lastPhoto = photos[photos.length - 1]
-    setCapturedPhotoDataUrl(lastPhoto.dataUrl)
-    setStep({ kind: 'identifying', thumbnail: lastPhoto.dataUrl })
+    setStep({ kind: 'identifying', thumbnail: photos[0].dataUrl })
     try {
       const resp = await plantsApi.identify(photos.map((p) => p.blob), activeLang)
-      setStep({
-        kind: 'results',
-        candidates: resp.candidates,
-        confidence: resp.confidence ?? (resp.low_confidence ? 'low' : 'high'),
-        thumbnail: photos[0].dataUrl,
-        capturedBlob: photos[0].blob,
-        source: resp.source ?? 'bioclip',
-        identifyId: resp.identify_id ?? null,
-      })
+      setStep(toResults(resp, photos[0], 'bioclip'))
     } catch (e) {
-      const message = e instanceof Error && e.message.toLowerCase().includes('tijdelijk')
-        ? t.identify.errorQuota
-        : e instanceof Error && e.message
-          ? e.message
-          : t.identify.errorService
-      setStep({ kind: 'error', message, thumbnail: lastPhoto.dataUrl })
+      setStep({ kind: 'error', message: errorText(e), photos })
     }
   }
 
@@ -343,6 +339,11 @@ export function IdentifyPlantPage() {
               <h2 className="text-2xl font-semibold text-text mb-2">{t.identify.destination.title}</h2>
               <p className="text-sm text-text-muted leading-relaxed">{t.identify.destination.subtitle}</p>
             </div>
+            {step.notice && (
+              <p role="alert" className="mb-4 rounded-lg border border-border bg-surface px-3 py-2 text-center text-sm text-text">
+                {step.notice}
+              </p>
+            )}
             <div className="flex flex-col gap-3">
               <button
                 onClick={() => handleDestination('journal')}
@@ -375,7 +376,6 @@ export function IdentifyPlantPage() {
           weedName={step.weedName}
           capturedThumbnailUrl={step.from.thumbnail}
           preselectedMapId={routeState?.mapId}
-          preselectedMapSlug={routeState?.mapSlug}
           onSaved={handleSightingSaved}
           onCancel={() => setStep({ kind: 'results', ...step.from })}
         />
@@ -386,6 +386,7 @@ export function IdentifyPlantPage() {
           candidates={step.candidates}
           confidence={step.confidence}
           capturedThumbnailUrl={step.thumbnail}
+          notice={step.notice}
           source={step.source}
           lang={activeLang}
           onChoose={handleChoose}
@@ -402,13 +403,21 @@ export function IdentifyPlantPage() {
             <Glyph name="alert" size={32} />
           </div>
           <p className="text-text-soft mb-6">{step.message}</p>
-          {step.thumbnail && (
-            <img src={step.thumbnail} alt="" className="w-32 h-32 object-cover rounded mx-auto mb-6 opacity-50" />
+          {step.photos[0] && (
+            <img src={step.photos[0].dataUrl} alt="" className="w-32 h-32 object-cover rounded mx-auto mb-6 opacity-50" />
           )}
           <div className="flex flex-col gap-3">
-            <button onClick={retry} className="bg-green-700 text-white px-4 py-3 rounded">
+            <button
+              onClick={() => (step.photos.length > 0 ? void submitIdentify(step.photos) : retry())}
+              className="bg-green-700 text-white px-4 py-3 rounded"
+            >
               {t.identify.noMatch.retry}
             </button>
+            {step.photos.length > 0 && (
+              <button onClick={retry} className="text-text-soft px-4 py-3 rounded border">
+                {t.identify.newPhoto}
+              </button>
+            )}
             <button onClick={manualFallback} className="text-text-soft px-4 py-3 rounded border">
               {t.identify.noMatch.manualFallback}
             </button>

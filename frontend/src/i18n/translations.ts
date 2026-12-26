@@ -1407,6 +1407,9 @@ export type Translations = {
       capture: string   // "Capture"
       cancel: string    // "Cancel"
       noAccess: string  // "No camera access"
+      choosePhoto: string
+      readingPhoto: string
+      unreadablePhoto: string
       hint: string      // "Photograph a leaf or flower close-up, in good light"
       hintDismiss: string // "Dismiss tip"
       retakeTipNoMatch: string        // "Move closer — fill the frame with a single leaf or flower"
@@ -2085,6 +2088,8 @@ export type Translations = {
       confirm: string
       cancel: string
       saved: string
+      saveFailed: string
+      noMaps: string
     }
     errorService: string
 

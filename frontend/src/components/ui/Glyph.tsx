@@ -13,7 +13,7 @@ export type GlyphName =
   | 'trophy' | 'clipboard' | 'link' | 'text'
   | 'chart' | 'users' | 'compass' | 'lock' | 'cloud' | 'brick'
   | 'scissors' | 'eye' | 'bulb' | 'map' | 'calendar' | 'refresh' | 'unlock'
-  | 'copy'
+  | 'copy' | 'image'
 
 const GLYPHS: Record<GlyphName, React.ReactNode> = {
   // all / everything — a bulleted list
@@ -120,6 +120,13 @@ const GLYPHS: Record<GlyphName, React.ReactNode> = {
     <>
       <path d="M4 8.5h3.2l1.3-1.9h7l1.3 1.9H20a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9.5a1 1 0 0 1 1-1z" />
       <circle cx="12" cy="13" r="3.2" />
+    </>
+  ),
+  image: (
+    <>
+      <rect x="3" y="5" width="18" height="14" rx="1.5" />
+      <circle cx="8.5" cy="10" r="1.6" />
+      <path d="M4 17.5l5-4.5 3.5 3 3.5-3.5 4.5 4.5" />
     </>
   ),
   // book — database / library

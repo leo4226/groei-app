@@ -91,7 +91,7 @@ export default function AddPlant() {
   const [name, setName] = useState<string>(
     prefill
       ? isIdentifyPrefill(prefill)
-        ? prefill.name_nl_suggested
+        ? prefill.name_suggested ?? prefill.name_nl_suggested
         : 'latinName' in prefill
           ? displayPlantName(prefill, t.locale)
           : String((prefill as Record<string, unknown>).name
@@ -267,7 +267,7 @@ export default function AddPlant() {
   useEffect(() => {
     if (!prefill) return
     if (isIdentifyPrefill(prefill)) {
-      setName(prefill.name_nl_suggested)
+      setName(prefill.name_suggested ?? prefill.name_nl_suggested)
       setSpecies(prefill.scientific_name)
       setWaterAdvice(waterAdviceFromThresholds(prefill.care_thresholds))
       // Resolve icon through catalog so pot/bare switching works
