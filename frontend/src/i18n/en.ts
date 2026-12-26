@@ -318,6 +318,13 @@ export const en: Translations = {
       saving: 'Saving...',
       unsaved: 'Unsaved changes',
     },
+    unreadable: 'The saved layout of this map could not be read. Editing is blocked so it does not get overwritten.',
+    saveFailed: {
+      title: 'Your changes are not saved',
+      body: 'Floreren could not save this layout. Check your connection and try again. Your work is still here.',
+      keepEditing: 'Keep editing',
+      leave: 'Leave without saving',
+    },
     readOnlyTitle: 'Layout editing is for editors',
     readOnlyBody: 'You can view this map, but only editors can change its layout.',
     zoom: {
@@ -1370,6 +1377,7 @@ export const en: Translations = {
     errorInvalid: "Something in this form wasn't accepted. Check the dates and numbers, then try again.",
     errorAuth: 'Your session has expired. Sign in again and your entries will still be here.',
     errorServer: 'The server could not save this plant. Nothing was lost — try again in a moment.',
+    errorPhoto: 'Your plant is saved, but the photo did not upload. Try again to add only the photo, or go back and add it later.',
     errorNetwork: 'Could not reach Floreren. Check your connection and try again — your entries are still here.',
     speciesFromPrefill: (latin: string) => `From the library: ${latin}`,
     substrateOptions: ['Orchid bark', 'All-purpose', 'Coir', 'Perlite', 'Sphagnum', 'Akadama', 'Calcareous', 'Sandy', '+ Other'],

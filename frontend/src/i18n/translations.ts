@@ -283,6 +283,8 @@ export type Translations = {
       unsaved: string
     }
     // Read-only block screen for viewer accounts (the editor is a write surface)
+    unreadable: string
+    saveFailed: { title: string; body: string; keepEditing: string; leave: string }
     readOnlyTitle: string     // "Layout editing is for editors"
     readOnlyBody: string      // "You can view this map, but only editors can change its layout."
     zoom: {
@@ -1347,6 +1349,7 @@ export type Translations = {
     errorInvalid: string
     errorAuth: string
     errorServer: string
+    errorPhoto: string
     errorNetwork: string
     // ── Species prefill caption ──
     speciesFromPrefill: (latin: string) => string

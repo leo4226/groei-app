@@ -171,6 +171,8 @@ export default function AddPlant() {
   const [selectedZoneId, setSelectedZoneId] = useState<string | null>(null)
   const [pickedPos, setPickedPos] = useState<MapPos | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
+  /** Set once the plant exists, so trying again only sends the photo. */
+  const createdPlantId = useRef<number | null>(null)
 
   // Auto-select the most logical map: the one the user came from, else the
   // last map they visited (BottomNav/MapPage keep lastMapSlug in sync). Only
@@ -394,7 +396,7 @@ export default function AddPlant() {
         ? (pickedPos ?? randomMapPos(placedMap.viewbox))
         : undefined
 
-      const plant = await addPlant(buildCreatePayload({
+      if (createdPlantId.current === null) createdPlantId.current = (await addPlant(buildCreatePayload({
         name,
         species,
         locationId,
@@ -420,11 +422,11 @@ export default function AddPlant() {
         substrate,
         acquiredFrom: locationText,
         careSchedules: [],
-      }))
+      }))).id
 
       if (photoFile) {
         const compressed = await compressImage(photoFile)
-        await uploadPhoto(plant.id, new File([compressed], 'photo.jpg', { type: 'image/jpeg' }))
+        await uploadPhoto(createdPlantId.current, new File([compressed], 'photo.jpg', { type: 'image/jpeg' }))
       }
 
       // Only leave the form once the plant actually exists. On failure the user
@@ -437,7 +439,8 @@ export default function AddPlant() {
       console.error('AddPlant: add failed', e)
       const status = (e as { status?: number }).status
       setSubmitError(
-        status === 422 ? t.addPlant.errorInvalid
+        createdPlantId.current !== null ? t.addPlant.errorPhoto
+          : status === 422 ? t.addPlant.errorInvalid
           : status === 401 || status === 403 ? t.addPlant.errorAuth
           : status && status >= 500 ? t.addPlant.errorServer
           : t.addPlant.errorNetwork

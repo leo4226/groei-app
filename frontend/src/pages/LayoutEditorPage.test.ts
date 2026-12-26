@@ -11,6 +11,7 @@ import LayoutEditorPage from './LayoutEditorPage'
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   byId: vi.fn(),
+  update: vi.fn(),
   objectsList: vi.fn(),
   editor: {} as Record<string, unknown>,
   canEdit: true,
@@ -22,7 +23,7 @@ vi.mock('react-router-dom', () => ({
 }))
 
 vi.mock('../api/client', () => ({
-  maps: { byId: mocks.byId, update: vi.fn() },
+  maps: { byId: mocks.byId, update: mocks.update },
   objects: { list: mocks.objectsList },
 }))
 
@@ -126,5 +127,15 @@ describe('LayoutEditorPage — viewer gate', () => {
     expect(container.textContent).not.toContain('Undo')
     // The way out is offered.
     expect(container.textContent).toContain('Back')
+  })
+
+  it('blocks editing when the stored layout cannot be read', async () => {
+    const map = await mocks.byId()
+    mocks.byId.mockResolvedValue({ ...map, canvas_data: '{broken' })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await render()
+    expect(container.textContent).toContain('could not be read')
+    expect(container.querySelector('svg[data-editor-canvas]')).toBeNull()
+    expect(mocks.update).not.toHaveBeenCalled()
   })
 })

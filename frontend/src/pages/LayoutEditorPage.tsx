@@ -34,6 +34,10 @@ export default function LayoutEditorPage() {
   const [selectedObjectId, setSelectedObjectId] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'unsaved'>('saved')
+  /** Where the user was going when the save failed; they decide what happens. */
+  const [failedExit, setFailedExit] = useState<string | null>(null)
+  /** The stored layout could not be read. Editing would overwrite it. */
+  const [unreadable, setUnreadable] = useState(false)
   const [previewMode, setPreviewMode] = useState(false)
   const [showSunPreview, setShowSunPreview] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(false)
@@ -90,7 +94,11 @@ export default function LayoutEditorPage() {
             // Normalise mapType to 'outdoor'|'indoor', mapping legacy 'garden'/'house' values
             data.mapType = normaliseType((data.mapType as string) || m.map_type)
             editor.loadCanvasData(data)
-          } catch { /* start blank */ }
+          } catch (error) {
+            // Never start blank here: saving would replace the real layout.
+            console.error('Stored layout could not be read:', error)
+            setUnreadable(true)
+          }
         } else {
           // A map with no canvas_data has nothing to load, and the editor's
           // default is 'outdoor' — so a brand-new *indoor* map opened with the
@@ -108,7 +116,7 @@ export default function LayoutEditorPage() {
   // indoor maps keep the original auto-tour. Fires once per map.
   const autoIntroRef = useRef<number | null>(null)
   useEffect(() => {
-    if (loading || !mapId) return
+    if (loading || !mapId || unreadable) return
     if (autoIntroRef.current === mapId) return
     if (editor.zones.length > 0 || hasTourBeenSeen(mapId)) {
       autoIntroRef.current = mapId
@@ -120,7 +128,7 @@ export default function LayoutEditorPage() {
     // now open the wizard; it asks two questions for a floor plan and four
     // for a garden, and "Draw my own" still lands on the tour.
     setShowWizard(true)
-  }, [loading, mapId, editor.mapType])
+  }, [loading, mapId, editor.mapType, unreadable])
 
   // Wizard finished: seed the chosen template + persist the bearing, or fall
   // back to the freehand + tour flow when the user picks "Draw my own".
@@ -174,10 +182,12 @@ export default function LayoutEditorPage() {
           : prev
       ))
     } catch {
-      // Persist failed — the seeded outline is still in the editor and will be
-      // saved on exit; the bearing can be re-set from Map Settings if needed.
+      // Persist failed — the seeded outline is still in the editor. Loading it
+      // left the editor "clean", so mark it for saving on exit; the bearing can
+      // be re-set from Map Settings if needed.
+      editor.markDirty()
     }
-  }, [mapId, editor.loadCanvasData, editor.mapType, tour])
+  }, [mapId, editor.loadCanvasData, editor.markDirty, editor.mapType, tour])
 
   const handleObjectMove = useCallback(async (objectId: number, x: number, y: number) => {
     setMapObjects((prev) => prev.map((o) => o.id === objectId ? { ...o, map_x: x, map_y: y } : o))
@@ -263,20 +273,28 @@ export default function LayoutEditorPage() {
   // Save + navigate helper — used by back/exit buttons
   const handleExit = useCallback(
     async (url: string) => {
-      if (!editor.isDirty || !mapId || isSavingRef.current) {
+      // A second tap while saving must not leave before the outcome is known.
+      if (isSavingRef.current) return
+      if (!editor.isDirty || !mapId) {
         navigate(url)
         return
       }
       isSavingRef.current = true
+      setFailedExit(null)
       setSaveStatus('saving')
       try {
         await client.maps.update(mapId, { canvas_data: JSON.stringify(editor.toCanvasData()) })
         editor.markClean()
         setSaveStatus('saved')
-      } catch {
+      } catch (error) {
+        // Stay: leaving now would throw the work away.
+        console.error('Layout save failed:', error)
         setSaveStatus('unsaved')
+        setFailedExit(url)
+        return
+      } finally {
+        isSavingRef.current = false
       }
-      isSavingRef.current = false
       navigate(url)
     },
     [mapId, editor.isDirty, editor.markClean, editor.toCanvasData, navigate],
@@ -451,9 +469,48 @@ export default function LayoutEditorPage() {
 
   if (loading) return <div className="p-6 text-text-muted text-center">{t.editor.loading}</div>
   if (!map) return <div className="p-6 text-overdue text-center">{t.editor.notFound}</div>
+  if (unreadable) {
+    return (
+      <div className="flex min-h-dvh flex-col items-center justify-center gap-4 p-6 text-center">
+        <p role="alert" className="mx-auto max-w-sm text-sm leading-relaxed text-text">{t.editor.unreadable}</p>
+        <button
+          onClick={() => navigate('/maps')}
+          className="rounded-full bg-primary px-4 py-2 text-sm font-medium text-white"
+        >
+          {t.editor.toolbar.back}
+        </button>
+      </div>
+    )
+  }
 
   return (
     <div className="flex flex-col h-dvh relative">{/* full viewport — app chrome hidden on the editor route */}
+      {failedExit && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4">
+          <div role="alertdialog" aria-modal="true" aria-labelledby="save-failed-title" className="w-full max-w-sm rounded-2xl border border-border bg-surface p-5 shadow-xl">
+            <p id="save-failed-title" className="font-heading text-lg font-medium text-text">{t.editor.saveFailed.title}</p>
+            <p className="mt-1 text-sm leading-relaxed text-text-muted">{t.editor.saveFailed.body}</p>
+            <div className="mt-4 flex flex-col gap-2">
+              <button
+                autoFocus
+                onClick={() => handleExit(failedExit)}
+                className="rounded-full bg-primary px-4 py-2.5 text-sm font-medium text-white"
+              >
+                {t.common.retry}
+              </button>
+              <button
+                onClick={() => setFailedExit(null)}
+                className="rounded-full border border-border px-4 py-2.5 text-sm font-medium text-text"
+              >
+                {t.editor.saveFailed.keepEditing}
+              </button>
+              <button onClick={() => navigate(failedExit)} className="px-4 py-2 text-sm text-overdue">
+                {t.editor.saveFailed.leave}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* Header — desktop only; mobile uses floating chrome (below) */}
       <div className={`flex items-center gap-3 px-4 py-2 bg-surface border-b border-border ${isTouch ? 'hidden' : ''}`}>
         <button onClick={() => handleExit('/maps')} className="text-text-muted text-sm shrink-0">
