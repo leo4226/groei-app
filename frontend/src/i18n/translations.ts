@@ -568,6 +568,32 @@ export type Translations = {
     integrationsScopeCare: string
     integrationsLimit: string
     integrationsError: string
+    outlookTitle: string
+    outlookDescription: string
+    outlookConnect: string
+    outlookReconnect: string
+    outlookOpening: string
+    outlookConnected: string
+    outlookConnectedAs: (address: string) => string
+    outlookFilling: string
+    outlookUpdated: (time: string) => string
+    outlookTemporary: string
+    outlookSignInExpired: string
+    outlookCalendarRemoved: string
+    outlookDisconnect: string
+    outlookDisconnectWarning: string
+    outlookDisconnecting: string
+    outlookLeftBehind: string
+    outlookDouble: string
+    outlookActionError: string
+    outlookPageTitle: string
+    outlookPageBusy: string
+    outlookPageDone: string
+    outlookPageCancelled: string
+    outlookPageExpired: string
+    outlookPageFailed: string
+    outlookPageBack: string
+    connectionsOutlook: string
     calendarSubscriptionTitle: string
     calendarSubscriptionDescription: string
     calendarSubscriptionRecommended: string

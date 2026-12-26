@@ -29,11 +29,13 @@ from jose import JWTError
 
 from auth import decode_token
 from database import init_pool, close_pool, get_db
+from services import outlook_sync
 from services.calendar_feed_cache import forget_household_feeds
 from routers import users, locations, plants, objects, care, maps, ground_zones
 from routers import plant_care, species, spots, icons
 from routers import admin, alerts, weed_catalog, weed_sightings, auth, calendar
 from routers import care_rhythm, calendar_subscription
+from routers import outlook as outlook_router
 from routers import admin_panel
 from routers import warnings as warnings_router
 from routers import plant_id as plant_id_router
@@ -111,6 +113,12 @@ async def lifespan(app: FastAPI):
     if os.environ.get("BIOCLIP_WORKER_URL") and _sync_interval > 0:
         sync_task = asyncio.ensure_future(_bioclip_catalog_sync_loop(_sync_interval))
 
+    # A deploy can cut off an Outlook sync that was about to run.
+    try:
+        await outlook_sync.everyone_changed()
+    except Exception as exc:
+        _log.warning("Outlook sync at start-up skipped: %s", exc)
+
     yield
     if sync_task is not None:
         sync_task.cancel()
@@ -169,7 +177,8 @@ app.add_middleware(BodySizeLimitMiddleware)
 
 
 class FeedInvalidationMiddleware:
-    """After a member's successful write, drop their household's agenda feeds.
+    """After a member's successful write, drop their household's agenda feeds
+    and bring connected Outlook calendars up to date.
 
     Done here once instead of in each of the dozens of endpoints that touch
     care, plants, maps or preferences: one forgotten endpoint meant a finished
@@ -190,6 +199,7 @@ class FeedInvalidationMiddleware:
                 household_id = _household_from_bearer(scope)
                 if household_id is not None:
                     forget_household_feeds(household_id)
+                    outlook_sync.household_changed(household_id)
             await send(message)
 
         await self.app(scope, receive, forgetting_send)
@@ -331,6 +341,7 @@ app.include_router(auth.router, prefix="/api")
 app.include_router(calendar.router, prefix="/api")
 app.include_router(care_rhythm.router, prefix="/api")
 app.include_router(calendar_subscription.router, prefix="/api")
+app.include_router(outlook_router.router, prefix="/api")
 app.include_router(warnings_router.router, prefix="/api")
 app.include_router(plant_id_router.router, prefix="/api")
 app.include_router(household.router, prefix="/api")

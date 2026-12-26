@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useFloreren } from '../store/useFloreren'
 import { useT } from '../context/LanguageContext'
 import {
-  calendarSubscription, careRhythm, household, icons, integrations,
+  calendarSubscription, careRhythm, household, icons, integrations, outlookCalendar,
   type HouseholdMember, type NotificationPrefs,
 } from '../api/client'
 import type { IconSyncResult } from '../types'
@@ -35,6 +35,7 @@ interface PlanningSummary {
   rhythmDays: number[] | null   // null = no saved Water rhythm
   groupedSpaces: number
   feedActive: boolean
+  outlookConnected: boolean
   dashboardTokens: number
 }
 
@@ -109,14 +110,15 @@ export default function Settings() {
   }, [me, loadMe])
 
   // The Care and Connections panels unmount while collapsed, so their summaries
-  // come from these four cheap reads. Each one failing on its own just leaves
+  // come from these five cheap reads. Each one failing on its own just leaves
   // its part of the summary out.
   const loadPlanning = useCallback(async () => {
-    const [rhythm, grouping, feed, tokens] = await Promise.allSettled([
+    const [rhythm, grouping, feed, tokens, outlook] = await Promise.allSettled([
       careRhythm.settings(),
       household.calendarGrouping(),
       calendarSubscription.status(),
       integrations.list(),
+      outlookCalendar.status(),
     ])
     const days = rhythm.status === 'fulfilled' && rhythm.value.saved
       ? [...new Set([
@@ -130,6 +132,7 @@ export default function Settings() {
         ? grouping.value.rules.filter((rule) => rule.care_types.length > 0).length
         : 0,
       feedActive: feed.status === 'fulfilled' && feed.value.active,
+      outlookConnected: outlook.status === 'fulfilled' && outlook.value.connected,
       dashboardTokens: tokens.status === 'fulfilled' ? tokens.value.length : 0,
     })
   }, [])
@@ -221,6 +224,7 @@ export default function Settings() {
   const connectionsSummary = useMemo(() => {
     if (!planning) return undefined
     const parts: string[] = []
+    if (planning.outlookConnected) parts.push(t.settings.connectionsOutlook)
     if (planning.feedActive) parts.push(t.settings.connectionsFeedActive)
     if (planning.dashboardTokens > 0) parts.push(t.settings.connectionsTokenCount(planning.dashboardTokens))
     return parts.length > 0 ? parts.join(' · ') : t.settings.connectionsNone

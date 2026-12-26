@@ -2,13 +2,16 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   calendarSubscription,
   household,
+  outlookCalendar,
   type CalendarGroupingCareType,
   type CalendarGroupingMap,
   type CalendarSubscriptionConfig,
   type CalendarSubscriptionCreated,
   type CalendarSubscriptionEnvironment,
+  type OutlookStatus,
 } from '../../api/client'
 import { useT } from '../../context/LanguageContext'
+import OutlookConnection from './OutlookConnection'
 
 const CARE_TYPES: readonly CalendarGroupingCareType[] = [
   'water',
@@ -53,6 +56,7 @@ const DEFAULT_CONFIG: CalendarSubscriptionConfig = {
 export default function CalendarSubscriptionSettings({ canEdit = true }: { canEdit?: boolean }) {
   const t = useT()
   const [active, setActive] = useState(false)
+  const [outlook, setOutlook] = useState<OutlookStatus | null>(null)
   const [config, setConfig] = useState<CalendarSubscriptionConfig>(DEFAULT_CONFIG)
   const [maps, setMaps] = useState<CalendarGroupingMap[]>([])
   const [created, setCreated] = useState<CalendarSubscriptionCreated | null>(null)
@@ -70,10 +74,15 @@ export default function CalendarSubscriptionSettings({ canEdit = true }: { canEd
     Promise.all([
       calendarSubscription.status(),
       household.calendarGrouping(),
-    ]).then(([status, grouping]) => {
+      // Optional: without it the rest of this panel works as before.
+      outlookCalendar.status().catch(() => null),
+    ]).then(([status, grouping, outlookStatus]) => {
       if (cancelled) return
       setActive(status.active)
-      if (status.config) setConfig(status.config)
+      setOutlook(outlookStatus)
+      // One set of choices drives both. Save writes it to each that is on.
+      const saved = outlookStatus?.config ?? status.config
+      if (saved) setConfig(saved)
       setMaps(grouping.maps)
       setLoading(false)
     }).catch(() => {
@@ -145,9 +154,12 @@ export default function CalendarSubscriptionSettings({ canEdit = true }: { canEd
     setBusy('save')
     setError(null)
     try {
-      const result = await calendarSubscription.update(config)
-      if (result.config) setConfig(result.config)
-      setActive(result.active)
+      if (outlook?.connected) setOutlook(await outlookCalendar.update(config))
+      if (active) {
+        const result = await calendarSubscription.update(config)
+        if (result.config) setConfig(result.config)
+        setActive(result.active)
+      }
     } catch {
       setError('action')
     } finally {
@@ -205,8 +217,19 @@ export default function CalendarSubscriptionSettings({ canEdit = true }: { canEd
       : 'border-border bg-surface text-text-soft'
   }`
 
+  const outlookConnected = outlook?.connected ?? false
+
   return (
     <article data-calendar-subscription>
+      {outlook && (outlook.available || outlook.connected) && (
+        <OutlookConnection
+          status={outlook}
+          config={config}
+          canEdit={canEdit}
+          feedActive={active}
+          onStatus={setOutlook}
+        />
+      )}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
         <div>
           <h3
@@ -397,16 +420,26 @@ export default function CalendarSubscriptionSettings({ canEdit = true }: { canEd
               type="button"
               disabled={busy !== null || writeDisabled}
               className={`${PRIMARY_BUTTON_CLASS} w-full sm:w-auto`}
-              onClick={() => void (active ? saveSubscription() : createSubscription())}
+              onClick={() => void (active || outlookConnected ? saveSubscription() : createSubscription())}
             >
               {busy === 'create'
                 ? t.settings.calendarSubscriptionCreating
                 : busy === 'save'
                   ? t.common.saving
-                  : active
+                  : active || outlookConnected
                     ? t.settings.calendarSubscriptionSave
                     : t.settings.calendarSubscriptionCreate}
             </button>
+            {outlookConnected && !active && (
+              <button
+                type="button"
+                disabled={busy !== null || writeDisabled}
+                className={SECONDARY_BUTTON_CLASS}
+                onClick={() => void createSubscription()}
+              >
+                {t.settings.calendarSubscriptionCreate}
+              </button>
+            )}
           </div>
 
           {active && (

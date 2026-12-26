@@ -24,6 +24,7 @@ import { defaultMapRedirectSlug } from './appMapRedirectModel'
 // Route-level code splitting
 const LoginPage = lazy(() => import('./pages/LoginPage'))
 const ResetPasswordPage = lazy(() => import('./pages/ResetPasswordPage'))
+const OutlookConnectedPage = lazy(() => import('./pages/OutlookConnectedPage'))
 const DemoGardenPage = lazy(() => import('./pages/DemoGardenPage'))
 const LandingTour = lazy(() => import('./pages/LoginPage').then(m => ({ default: m.LandingTour })))
 const MapPage = lazy(() => import('./pages/MapPage'))
@@ -290,6 +291,14 @@ export default function App() {
               <Route path="/demo" element={<DemoGardenPage />} />
               <Route path="/tour" element={<LandingTour />} />
               <Route path="/reset-password" element={<ResetPasswordPage />} />
+              <Route
+                path="/outlook-connected"
+                element={
+                  <RequireAuth>
+                    <OutlookConnectedPage />
+                  </RequireAuth>
+                }
+              />
               <Route
                 path="/maps"
                 element={

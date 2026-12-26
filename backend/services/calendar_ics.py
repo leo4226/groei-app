@@ -6,6 +6,7 @@ in tests so escaping/folding bugs are caught outside this implementation.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 import hashlib
 from typing import Any, Iterable, Literal
@@ -156,6 +157,33 @@ def _description(event: Any, language: Language, privacy: bool) -> str:
     return "\n".join(lines)
 
 
+@dataclass(frozen=True)
+class EventText:
+    """One care moment as it reads in an agenda (ICS feed and Outlook link)."""
+
+    uid: str
+    day: date
+    summary: str
+    description: str
+    link: str
+
+
+def event_text(event: Any, *, language: Language, privacy: bool) -> EventText:
+    event_date = _as_date(_value(event, "date"))
+    care_type = str(_value(event, "type", _value(event, "care_type", "care")))
+    label = _care_label(care_type, language)
+    if care_type == "water" and _value(event, "weather_triggered"):
+        # Heat-triggered extra watering moments stand out in the agenda.
+        label = "Water geven (extra)" if language == "nl" else "Water (extra)"
+    return EventText(
+        uid=_stable_uid(event),
+        day=event_date,
+        summary=_summary(event, label, language, privacy),
+        description=_description(event, language, privacy),
+        link=f"https://floreren.app/calendar?date={event_date.isoformat()}",
+    )
+
+
 def serialize_calendar(
     events: Iterable[Any],
     *,
@@ -189,25 +217,18 @@ def serialize_calendar(
     ]
 
     for event in events:
-        event_date = _as_date(_value(event, "date"))
-        care_type = str(_value(event, "type", _value(event, "care_type", "care")))
-        label = _care_label(care_type, language)
-        if care_type == "water" and _value(event, "weather_triggered"):
-            # Heat-triggered extra watering moments stand out in the agenda.
-            label = "Water geven (extra)" if language == "nl" else "Water (extra)"
-        summary = _summary(event, label, language, privacy)
-        description = _description(event, language, privacy)
-        deep_link = f"https://floreren.app/calendar?date={event_date.isoformat()}"
+        text = event_text(event, language=language, privacy=privacy)
+        event_date, summary, description = text.day, text.summary, text.description
         lines.extend([
             "BEGIN:VEVENT",
-            f"UID:{_stable_uid(event)}",
+            f"UID:{text.uid}",
             f"DTSTAMP:{stamp}",
             f"LAST-MODIFIED:{stamp}",
             f"DTSTART;VALUE=DATE:{_basic_date(event_date)}",
             f"DTEND;VALUE=DATE:{_basic_date(event_date + timedelta(days=1))}",
             f"SUMMARY:{_escape_text(summary)}",
             f"DESCRIPTION:{_escape_text(description)}",
-            f"URL:{deep_link}",
+            f"URL:{text.link}",
             "TRANSP:TRANSPARENT",
             "STATUS:CONFIRMED",
             "SEQUENCE:0",

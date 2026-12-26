@@ -24,6 +24,7 @@ from care_types import parse_muted_care_types
 from database import db_dep
 from services.db_transactions import database_transaction
 from services import email_template as tpl
+from services import outlook_sync
 from services.digest import (
     APP_URL,
     SNOOZE_DURATIONS,
@@ -332,6 +333,11 @@ async def send_digests(
         logger.warning("Rain credit pass failed (non-fatal)", exc_info=True)
     email_counts = await send_due_digests(db)
     push_counts = await send_due_care_pushes(db)
+    # A new day, new weather and rain credit move care without anyone's write.
+    try:
+        await outlook_sync.everyone_changed()
+    except Exception:  # noqa: BLE001 - never fail the digest run
+        logger.warning("Outlook sync could not be started (non-fatal)", exc_info=True)
     return {**weather_counts, **credit_counts, **email_counts, **push_counts}
 
 
