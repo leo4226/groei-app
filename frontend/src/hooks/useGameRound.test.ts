@@ -39,6 +39,23 @@ it('lets the last finder read their points before the next plant', async () => {
   expect(game.step).toBe('round')
 })
 
+it('lets them read it in the last round too, then shows the leaderboard', async () => {
+  vi.mocked(gameApi.scan).mockImplementation(async () => { server(at(0, 'finished')); return found })
+  await act(async () => game.openCamera())
+  await act(async () => game.capture(photo))
+  expect(game.state?.session.status).toBe('finished')
+  await tick(3500)
+  expect(game.step).toBe('result')
+  await tick(1000)
+  expect(game.step).toBe('done')
+})
+
+it('goes straight to the leaderboard for everyone else', async () => {
+  server(at(0, 'finished'))
+  await tick(2000)
+  expect(game.step).toBe('done')
+})
+
 it('does not send a photo of a plant whose round is over', async () => {
   await act(async () => game.openCamera())
   server(at(1))

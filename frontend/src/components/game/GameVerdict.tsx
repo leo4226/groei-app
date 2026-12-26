@@ -81,7 +81,7 @@ export default function GameVerdict({ state, result, round, onAgain, onContinue 
             ? 'px-6 py-2 text-sm text-text-muted hover:text-text transition-colors'
             : 'px-6 py-2.5 rounded-full bg-primary text-white text-sm font-semibold'}
         >
-          {over ? t.game.nextRound : canRetry ? t.game.backToRound : t.game.continue}
+          {over && state.session.status !== 'finished' ? t.game.nextRound : canRetry ? t.game.backToRound : t.game.continue}
         </button>
       </div>
     </div>
