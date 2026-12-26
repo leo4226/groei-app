@@ -255,6 +255,8 @@ class AnswerRequest(BaseModel):
     confidence: float = 0.0
     candidates: list[str] = []
     image_data_url: str | None = None
+    # The round the player was looking at; see `_require_round`.
+    round: int | None = None
 
 
 # ── Reference photo gathering ────────────────────────────────────────────────
@@ -387,15 +389,16 @@ async def _maybe_auto_advance(db, session: dict) -> dict:
     ends_at = _as_dt(current.get("ends_at"))
     expired = ends_at is not None and _now() >= ends_at
 
-    # Everyone found it — no reason to make the whole party watch a timer run
-    # out. Latecomers joining mid-round push this back out, which is correct:
+    # Everyone is done — no reason to make the whole party watch a timer run
+    # out. In the quiz one tap is all you get, so a wrong one counts as done. Latecomers joining mid-round push this back out, which is correct:
     # they haven't had their turn yet.
     if not expired:
+        done = "" if session.get("clue_mode") == "logbook" else "AND is_correct = TRUE"
         counts = await db.execute_fetchall(
-            """SELECT
+            f"""SELECT
                  (SELECT COUNT(*) FROM game_players WHERE session_id = ?) AS players,
                  (SELECT COUNT(*) FROM game_answers
-                   WHERE round_id = ? AND is_correct = TRUE) AS found""",
+                   WHERE round_id = ? {done}) AS found""",
             (session["id"], current["id"]),
         )
         row = dict(counts[0])
@@ -430,12 +433,13 @@ async def _advance(db, session: dict) -> dict:
                 seconds=session.get("round_seconds") or DEFAULT_ROUND_SECONDS
             )
         await db.execute(
-            "UPDATE game_sessions SET current_round = ? WHERE id = ?",
-            (next_idx, session["id"]),
+            "UPDATE game_sessions SET current_round = ? WHERE id = ? AND current_round = ?",
+            (next_idx, session["id"], session["current_round"]),
         )
         await db.execute(
+            # Two polls can both see the round end; the clock starts once.
             "UPDATE game_rounds SET started_at = ?, ends_at = ? "
-            "WHERE session_id = ? AND round_index = ?",
+            "WHERE session_id = ? AND round_index = ? AND started_at IS NULL",
             (now, ends_at, session["id"], next_idx),
         )
         session["current_round"] = next_idx
@@ -1036,13 +1040,17 @@ async def start_game(
 @router.post("/games/{code}/next")
 async def next_round(
     code: str,
+    from_round: int | None = Query(None, alias="round"),
     db=Depends(db_dep),
     actor: GameActor = Depends(game_mutation_actor),
 ):
     session = await _require_host(db, code, actor)
     if session["status"] != "active":
         raise HTTPException(400, "Game is not active")
-    await _advance(db, session)
+    # A tap that crossed the clock (or a second tap) means the round the host
+    # was looking at, not the one that has just begun.
+    if from_round is None or from_round == session["current_round"]:
+        await _advance(db, session)
     return await _build_state(db, code.upper(), actor)
 
 
@@ -1303,6 +1311,16 @@ async def _grade(
     return False, None
 
 
+def _require_round(session: dict, shown: int | None) -> None:
+    """409 when the round moved on before this answer arrived.
+
+    Graded against the next plant it would be wrong by definition, and cost the
+    player one of their attempts on a plant they have not even seen yet.
+    """
+    if shown is not None and shown != session["current_round"]:
+        raise HTTPException(409, "This round has ended")
+
+
 async def _current_round(db, session: dict) -> dict:
     round_rows = await db.execute_fetchall(
         """SELECT id, target_species, target_genus, plant_name_nl, plant_name_en,
@@ -1332,6 +1350,7 @@ async def submit_answer(
     if not me:
         raise HTTPException(403, "You have not joined this game")
 
+    _require_round(session, body.round)
     rnd = await _current_round(db, session)
 
     scan_embedding = None
@@ -1344,9 +1363,18 @@ async def submit_answer(
         except Exception as exc:
             logger.warning("Game scan embed failed: %s", exc)
 
-    is_correct, kind = await _grade(
-        db, rnd, [body.scanned_species, *body.candidates], scan_embedding
-    )
+    if session.get("clue_mode") == "logbook":
+        # The options are on screen, so only the right one is right. The scan
+        # matcher would also accept another plant of the same genus.
+        picked = body.scanned_species.strip().casefold()
+        is_correct = picked in {
+            (n or "").strip().casefold() for n in (rnd["plant_name_nl"], rnd["plant_name_en"])
+        } - {""}
+        kind = "exact" if is_correct else None
+    else:
+        is_correct, kind = await _grade(
+            db, rnd, [body.scanned_species, *body.candidates], scan_embedding
+        )
     result = await _record_answer(
         db, session, rnd["id"], me["id"], body.scanned_species, is_correct, kind
     )
@@ -1359,6 +1387,7 @@ async def scan_answer(
     code: str,
     image: UploadFile = File(...),
     lang: str = Query("nl"),
+    shown_round: int | None = Query(None, alias="round"),
     db=Depends(db_dep),
     actor: GameActor = Depends(game_mutation_actor),
 ):
@@ -1378,7 +1407,9 @@ async def scan_answer(
     if not me:
         raise HTTPException(403, "You have not joined this game")
 
-    image_bytes = await image.read()
+    _require_round(session, shown_round)
+
+    image_bytes = await image.read(MAX_IMAGE_BYTES + 1)
     if len(image_bytes) > MAX_IMAGE_BYTES:
         raise HTTPException(400, "Image too large (max 5 MB)")
     if image.content_type not in {"image/jpeg", "image/png", "image/webp"}:

@@ -5,6 +5,8 @@ import Glyph from '../ui/Glyph'
 interface Props {
   state: GameState
   isHost: boolean
+  /** No account, so no garden to go back to. */
+  isGuest?: boolean
   onPlayAgain: () => void
   onBackToMap: () => void
 }
@@ -14,7 +16,7 @@ function ordinalSuffixEN(n: number): string {
   return { 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] ?? 'th'
 }
 
-export default function GameLeaderboard({ state, isHost, onPlayAgain, onBackToMap }: Props) {
+export default function GameLeaderboard({ state, isHost, isGuest = false, onPlayAgain, onBackToMap }: Props) {
   const t = useT()
   const isEN = t.locale?.startsWith('en') ?? false
 
@@ -178,7 +180,7 @@ export default function GameLeaderboard({ state, isHost, onPlayAgain, onBackToMa
           </>
         ) : (
           <button onClick={onBackToMap} className="w-full py-3 rounded-xl bg-primary text-white font-semibold text-sm">
-            {t.game.backToMap}
+            {isGuest ? t.game.discoverFloreren : t.game.backToMap}
           </button>
         )}
       </div>

@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useT } from '../context/LanguageContext'
-import { gameApi, saveGuest, type GamePreview } from '../api/game'
+import { gameApi, getGuest, saveGuest, type GamePreview } from '../api/game'
 import Glyph from '../components/ui/Glyph'
 
 /**
@@ -16,10 +16,17 @@ export default function GameJoinPage() {
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const [code, setCode] = useState((params.get('code') ?? '').toUpperCase())
-  const [name, setName] = useState(() => sessionStorage.getItem('floreren-game-name') ?? '')
+  const [name, setName] = useState(() => localStorage.getItem('floreren-game-name') ?? '')
   const [preview, setPreview] = useState<GamePreview | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+
+  // Already in this game on this phone: scanning the code again is coming
+  // back, not joining a second time.
+  const linked = params.get('code')?.toUpperCase()
+  useEffect(() => {
+    if (linked && getGuest(linked)) navigate(`/game/${linked}`, { replace: true })
+  }, [linked, navigate])
 
   // Look the game up as soon as we have a full code, so the guest can see
   // whose garden they're about to join before committing a name.
@@ -51,7 +58,7 @@ export default function GameJoinPage() {
         name: playerName,
       })
       // Remember the name so a guest rejoining after a phone lock doesn't retype it.
-      sessionStorage.setItem('floreren-game-name', playerName)
+      localStorage.setItem('floreren-game-name', playerName)
       navigate(`/game/${target}`)
     } catch (e) {
       const status = (e as { status?: number }).status

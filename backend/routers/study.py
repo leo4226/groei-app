@@ -22,6 +22,7 @@ so a near-miss spelling still counts.
 
 import logging
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -58,6 +59,11 @@ class StudyAnswer(BaseModel):
     # What the learner said. Empty means "I don't know", which is a legitimate
     # answer and is graded as wrong without any spelling argument.
     answer: str = Field(default="", max_length=200)
+
+
+def _label(names: dict, lang: str) -> str:
+    """The one name to show, in the learner's language when we have it."""
+    return (names["name_en"] if lang == "en" else None) or names["name_nl"]
 
 
 def _display(item: dict) -> dict:
@@ -160,14 +166,14 @@ async def _ensure_cards(db, account_id: int, items: list[dict]) -> dict[tuple, d
     return cards
 
 
-def _distractors(items: list[dict], target: dict, count: int) -> list[str]:
+def _distractors(items: list[dict], target: dict, count: int, lang: str) -> list[str]:
     """Wrong options for a multiple-choice card.
 
     Drawn from the learner's own catalog, never invented: recognising "Grote
     weegbree" among plants you actually have is the skill being practised, and
     made-up names would make every question answerable by elimination.
     """
-    seen = {(_display(target)["name_nl"] or "").casefold()}
+    seen = {_label(_display(target), lang).casefold()}
     out: list[str] = []
     # Shuffled, or the same three wrong answers would sit beside a plant every
     # time it came round and the card would become a shape to memorise rather
@@ -176,7 +182,7 @@ def _distractors(items: list[dict], target: dict, count: int) -> list[str]:
     pool = [i for i in items if i is not target]
     random.shuffle(pool)
     for other in pool:
-        name = _display(other)["name_nl"]
+        name = _label(_display(other), lang)
         key = (name or "").casefold()
         if not name or key in seen:
             continue
@@ -189,6 +195,7 @@ def _distractors(items: list[dict], target: dict, count: int) -> list[str]:
 
 @router.get("/study/next")
 async def next_card(
+    lang: Literal["nl", "en"] = Query("nl"),
     db=Depends(db_dep),
     account: dict = Depends(get_current_account),
 ):
@@ -255,7 +262,7 @@ async def next_card(
             # the answer in the page for anyone who opens devtools.
             "options": (
                 None if typing else
-                _shuffled([names["name_nl"], *_distractors(items, item, _CHOICES - 1)])
+                _shuffled([_label(names, lang), *_distractors(items, item, _CHOICES - 1, lang)])
             ),
         },
         "stats": stats,
@@ -295,7 +302,13 @@ async def answer_card(
         raise HTTPException(410, "This card's plant is gone")
 
     names = _display(item)
-    correct = _is_correct(body.answer, names)
+    if card["box"] < TYPING_FROM_BOX:
+        # Picked from a list: "Hosta" is not "Hosta sieboldiana" when both are
+        # on offer, so spelling tolerance has no place here.
+        picked = body.answer.strip().casefold()
+        correct = bool(picked) and picked in {n.casefold() for n in names.values() if n}
+    else:
+        correct = _is_correct(body.answer, names)
 
     box = min(card["box"] + 1, MAX_BOX) if correct else 0
     due = _now() + timedelta(days=_BOX_INTERVALS[box])

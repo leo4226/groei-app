@@ -67,6 +67,13 @@ async def study_db(seeded_db):
     return seeded_db
 
 
+async def _practised(db, card_id):
+    """Put a card where it asks for typing; before that it offers choices."""
+    await db.execute("UPDATE study_cards SET box = ? WHERE id = ?",
+                     (study.TYPING_FROM_BOX, card_id))
+    await db.commit()
+
+
 async def _next(client, auth_header):
     resp = await client.get("/api/study/next", headers=auth_header)
     assert resp.status_code == 200, resp.text
@@ -163,14 +170,13 @@ async def test_spelling_is_forgiven_but_the_wrong_plant_is_not(
     here — a learner told 'right' on one screen and 'wrong' on the other would
     reasonably call that a bug."""
     card_id = (await _next(client, auth_header))["card"]["card_id"]
+    await _practised(study_db, card_id)
 
     close = await client.post("/api/study/answer", headers=auth_header,
                               json={"card_id": card_id, "answer": "grote weegbre"})
     assert close.json()["correct"] is True
 
-    await study_db.execute("UPDATE study_cards SET box = 0, seen = 0 WHERE id = ?",
-                           (card_id,))
-    await study_db.commit()
+    await _practised(study_db, card_id)
     other = await client.post("/api/study/answer", headers=auth_header,
                               json={"card_id": card_id, "answer": "Paardenbloem"})
     assert other.json()["correct"] is False, "a different plant is not a typo"
@@ -249,6 +255,7 @@ async def test_a_keystroke_does_not_promote_a_card(client, study_db, auth_header
     card_id = (await _next(client, auth_header))["card"]["card_id"]
 
     for stab in ("g", "gr", "gro", "ant"):
+        await _practised(study_db, card_id)
         resp = await client.post("/api/study/answer", headers=auth_header,
                                  json={"card_id": card_id, "answer": stab})
         assert resp.json()["correct"] is False, f"{stab!r} identifies nothing"
@@ -265,6 +272,7 @@ async def test_a_genus_on_its_own_is_still_a_real_answer(
     await study_db.commit()
 
     card_id = (await _next(client, auth_header))["card"]["card_id"]
+    await _practised(study_db, card_id)
     resp = await client.post("/api/study/answer", headers=auth_header,
                              json={"card_id": card_id, "answer": "monstera"})
 
@@ -291,3 +299,24 @@ async def test_two_overlapping_first_visits_do_not_500(
     rows = await study_db.execute_fetchall(
         "SELECT COUNT(*) AS n FROM study_cards")
     assert dict(rows[0])["n"] == 4, "one card per item, not two"
+
+
+@pytest.mark.asyncio
+async def test_a_choice_has_to_be_the_right_one(client, study_db, auth_header):
+    """With "Hosta" and "Hosta sieboldiana" both on offer, one is wrong."""
+    await study_db.execute("DELETE FROM plant_discoveries WHERE id != 1")
+    await study_db.execute("UPDATE plant_discoveries SET common_name = 'Hosta sieboldiana'")
+    await study_db.execute("DELETE FROM plant_photos")
+    await study_db.commit()
+    card_id = (await _next(client, auth_header))["card"]["card_id"]
+    for answer, correct in (("Hosta", False), ("Hosta sieboldiana", True)):
+        resp = await client.post("/api/study/answer", headers=auth_header,
+                                 json={"card_id": card_id, "answer": answer})
+        assert resp.json()["correct"] is correct
+
+
+@pytest.mark.asyncio
+async def test_choices_are_in_the_learners_language(client, study_db, auth_header):
+    for lang, name in (("en", "Swiss cheese plant"), ("nl", "Gatenplant")):
+        resp = await client.get(f"/api/study/next?lang={lang}", headers=auth_header)
+        assert name in resp.json()["card"]["options"]

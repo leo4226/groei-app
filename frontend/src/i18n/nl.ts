@@ -2528,6 +2528,11 @@ export const nl: Translations = {
     pointsShort: '{points} ptn',
     quizWhichPlant: 'Welke plant is dit?',
     quizWhichPhoto: 'Welke foto is {name}?',
+    tooLate: 'De ronde was net voorbij. Op naar de volgende plant!',
+    notSent: 'Dat kwam niet aan. Probeer het nog eens.',
+    quizWrong: 'Helaas, het was {name}.',
+    gameGone: 'Dit spel bestaat niet meer.',
+    discoverFloreren: 'Ontdek Floreren',
     quizAnswered: 'Antwoord gegeven',
   },
 

@@ -43,7 +43,7 @@ export interface StudyResult {
 }
 
 export const studyApi = {
-  next: () => apiRequest<StudyNext>('GET', '/study/next'),
+  next: (lang: 'nl' | 'en') => apiRequest<StudyNext>('GET', `/study/next?lang=${lang}`),
   stats: () => apiRequest<StudyStats>('GET', '/study/stats'),
   answer: (cardId: number, answer: string) =>
     apiRequest<StudyResult>('POST', '/study/answer', {
