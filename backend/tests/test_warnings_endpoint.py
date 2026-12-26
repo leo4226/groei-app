@@ -107,3 +107,38 @@ async def test_a_wet_week_reaches_the_plant_page_as_still_moist(
     water = [w for w in resp.json()["warnings"] if w["care_type"] == "water"]
     assert [w["code"] for w in water] == ["water_still_moist"]
     assert water[0]["action_en"], "and what to do instead"
+
+
+def test_warnings_accept_the_timestamps_postgres_returns():
+    """`last_done` is a TIMESTAMP: asyncpg returns a datetime, SQLite a string.
+    The plant page answered 500 for every plant that had ever been watered."""
+    from datetime import date, datetime
+
+    from services.warnings import compute_plant_warnings
+
+    schedule = {
+        "care_type": "water", "next_due": date(2026, 5, 20), "interval_days": 7,
+        # 23:30 UTC is already the 14th in Amsterdam.
+        "last_done": datetime(2026, 5, 13, 23, 30), "season_adjust": False, "is_ephemeral": False,
+    }
+    plant = {"id": 1, "map_type": "indoor", "care_thresholds": None, "care_profile": None}
+
+    state = compute_plant_warnings(plant, [schedule], weather=None, today=date(2026, 5, 16))
+
+    assert state.care_summary["water"].last_done == date(2026, 5, 14)
+
+
+@pytest.mark.asyncio
+async def test_a_failing_summary_is_an_error_not_an_empty_garden(
+    client, seeded_db, auth_header, monkeypatch
+):
+    from routers import warnings as warnings_router
+
+    async def broken(*_args):
+        raise RuntimeError("database went away")
+
+    monkeypatch.setattr(warnings_router, "_compute_warning_summary", broken)
+
+    with pytest.raises(RuntimeError):
+        # The test client re-raises what production turns into a logged 500.
+        await client.get("/api/warnings/summary", headers=auth_header)

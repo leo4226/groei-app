@@ -301,29 +301,21 @@ async def get_warning_summary(
     today = today or local_today()
     household_id = account["household_id"]
 
-    try:
-        return await _compute_warning_summary(
-            db,
-            household_id,
-            account["account_id"],
-            env,
-            today,
-        )
-    except Exception as exc:
-        import logging
-        logger.exception(
-            "warnings/summary failed for household %s", household_id
-        )
-        return WarningSummaryOut(
-            total_plants=0, on_schedule=0, kpis=[],
-            buckets=WarningBucketsOut(nu=[], vandaag=[], komende_week=[]),
-        )
+    # A failure must reach the client as one. An empty summary reads as "every
+    # plant is fine", which is the one wrong answer this endpoint can give.
+    return await _compute_warning_summary(
+        db,
+        household_id,
+        account["account_id"],
+        env,
+        today,
+    )
 
 
 async def _compute_warning_summary(
     db, household_id: int, account_id: int, env: str, today: date
 ) -> WarningSummaryOut:
-    """Inner implementation — never throws, returns empty summary on error."""
+    """Inner implementation, separate from the request plumbing."""
     # 1. Fetch all active plants with map info
     plant_rows = await db.execute_fetchall(
         """SELECT p.id, p.map_id, p.container_id, p.ground_zone_id,

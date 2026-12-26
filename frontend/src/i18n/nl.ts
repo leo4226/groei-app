@@ -1063,6 +1063,7 @@ export const nl: Translations = {
     statSchedules: 'Verzorgingstaken',
     statSunHours: 'Zonuren / dag',
     signalsHeading: 'Aandacht nodig',
+    signalsFailed: 'Kon niet nagaan of deze plant iets nodig heeft. Open de pagina opnieuw om het nog eens te proberen.',
     copyPlant: 'Kopieer plant',
     yearCalendar: 'Jaarkalender',
     care: 'Verzorging',

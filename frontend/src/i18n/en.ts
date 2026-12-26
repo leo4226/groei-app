@@ -1063,6 +1063,7 @@ export const en: Translations = {
     statSchedules: 'Care schedules',
     statSunHours: 'Sun hrs / day',
     signalsHeading: 'Needs attention',
+    signalsFailed: "Couldn't check whether this plant needs anything. Reopen the page to try again.",
     copyPlant: 'Copy plant',
     yearCalendar: 'Year calendar',
     care: 'Care',
