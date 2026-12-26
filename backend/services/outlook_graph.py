@@ -48,6 +48,10 @@ class OutlookNotFound(OutlookError):
     """The calendar or event no longer exists in Outlook."""
 
 
+class OutlookRefused(OutlookError):
+    """Outlook will not do this, now or later (not an outage)."""
+
+
 class OutlookConflict(OutlookError):
     """Outlook already has this (calendar name, or an earlier identical create)."""
 
@@ -216,6 +220,8 @@ class GraphClient:
             raise OutlookConflict(message)
         if status in (401, 403):
             raise OutlookSignInExpired(message)
+        if 400 <= status < 500 and status != 429:
+            raise OutlookRefused(message)
         raise OutlookError(message)
 
     async def create_calendar(self, name: str) -> dict:
