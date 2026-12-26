@@ -21,7 +21,7 @@ export function useUndoableRemove(): UseUndoableRemoveReturn {
     }
   }
 
-  const trigger = (info: RestoreInfo) => {
+  const show = (info: RestoreInfo) => {
     // Clear any pending timer
     if (timerRef.current) {
       clearTimeout(timerRef.current)
@@ -39,8 +39,15 @@ export function useUndoableRemove(): UseUndoableRemoveReturn {
 
   const undo = async () => {
     const restore = restoreRef.current
+    if (!restore || !toast) return
     dismiss()
-    await restore?.()
+    try {
+      await restore()
+    } catch (error) {
+      // Still removed: offer it again, there is no other way to get it back.
+      show({ label: toast.label, restore })
+      throw error
+    }
   }
 
   // Cleanup timer on unmount
@@ -54,7 +61,7 @@ export function useUndoableRemove(): UseUndoableRemoveReturn {
 
   return {
     toast,
-    trigger,
+    trigger: show,
     dismiss,
     undo,
   }

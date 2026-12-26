@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { gardenCare, moistureChecks } from '../../api/client'
+import { gardenCare, moistureChecks, type CareUndoState } from '../../api/client'
 import { useT } from '../../context/LanguageContext'
 import { useFloreren } from '../../store/useFloreren'
 import type { CalendarEvent } from './calendarTypes'
@@ -8,6 +8,7 @@ import { localIsoDate } from '../../utils/dateFormat'
 
 export type CalendarCompletion =
   | { kind: 'plant'; plantId: number; plantName: string | null; careLogId: number | null }
+  | { kind: 'skipped'; plantId: number; plantName: string | null }
   | { kind: 'map'; mapId: number; mapName: string | null }
 
 export function useCalendarActions(
@@ -16,10 +17,12 @@ export function useCalendarActions(
   navigationKey?: string,
 ) {
   const t = useT()
-  const { markCareDone, skipCare, activeUserId } = useFloreren()
+  const { markCareDone, skipCare, undoCare, careChanged, activeUserId } = useFloreren()
   const [doneIds, setDoneIds] = useState<Set<string>>(new Set())
   const [saving, setSaving] = useState<string | null>(null)
-  const [gardenOperationId, setGardenOperationId] = useState<number | null>(null)
+  const [gardenOperation, setGardenOperation] = useState<{ id: number; plantIds: number[] } | null>(null)
+  /** Undoes the one care action the completion notice is about. */
+  const [careUndo, setCareUndo] = useState<{ plantId: number; state: CareUndoState } | null>(null)
   const [undoMsg, setUndoMsg] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [completion, setCompletion] = useState<CalendarCompletion | null>(null)
@@ -27,10 +30,26 @@ export function useCalendarActions(
   const [pendingMoistureCheck, setPendingMoistureCheck] = useState<CalendarEvent | null>(null)
   const [moistureNotice, setMoistureNotice] = useState<string | null>(null)
 
+  /** Plants show their care status elsewhere too; without this those pages
+   *  kept the old one after a round for a whole map. */
+  function groupChanged(event: CalendarEvent, scheduleIds?: number[]): number[] {
+    const members = event.group_members ?? []
+    const plantIds = members
+      .filter(member => !scheduleIds || scheduleIds.includes(member.schedule_id))
+      .map(member => member.plant_id)
+    careChanged(plantIds)
+    onGroupChange?.()
+    return plantIds
+  }
+
   useEffect(() => {
     setDoneIds(new Set())
-    setPendingWaterRound(null)
-    setPendingMoistureCheck(null)
+    // A refresh behind an open dialog must not close it, unless that job is gone.
+    const stillThere = (open: CalendarEvent | null) => (
+      open && events.some(event => event.id === open.id && event.status !== 'completed') ? open : null
+    )
+    setPendingWaterRound(stillThere)
+    setPendingMoistureCheck(stillThere)
   }, [events])
 
   useEffect(() => {
@@ -56,11 +75,10 @@ export function useCalendarActions(
         completedAt,
         scheduleIds,
       )
-      setGardenOperationId(result.operation_id)
       setDoneIds(previous => new Set([...previous, event.id]))
       setUndoMsg(t.calendar.completedGroup)
       setCompletion({ kind: 'map', mapId: event.map_id, mapName: event.map_name })
-      onGroupChange?.()
+      setGardenOperation({ id: result.operation_id, plantIds: groupChanged(event, scheduleIds) })
       return true
     } catch (error) {
       console.error('gardenCare.complete failed:', error)
@@ -104,6 +122,7 @@ export function useCalendarActions(
         plantName: agendaPlantName(event, t.locale),
         careLogId: result?.care_log_id ?? null,
       })
+      setCareUndo(result ? { plantId: event.plant_id, state: result } : null)
     } catch (error) {
       console.error('markCareDone failed:', error)
       setActionError(t.common.error)
@@ -113,18 +132,40 @@ export function useCalendarActions(
   }
 
   async function handleGardenUndo() {
-    if (!gardenOperationId) return
+    if (!gardenOperation) return
     setActionError(null)
     setSaving('undo-garden')
     try {
-      await gardenCare.undo(gardenOperationId)
-      setGardenOperationId(null)
+      await gardenCare.undo(gardenOperation.id)
+      setGardenOperation(null)
       setUndoMsg(null)
       setCompletion(null)
       setDoneIds(new Set())
+      careChanged(gardenOperation.plantIds)
       onGroupChange?.()
     } catch (error) {
       console.error('gardenCare.undo failed:', error)
+      setActionError(t.common.error)
+    } finally {
+      setSaving(null)
+    }
+  }
+
+  async function handleCareUndo() {
+    if (!careUndo) return
+    setActionError(null)
+    setSaving('undo-care')
+    try {
+      const { plantId, state } = careUndo
+      await undoCare(
+        plantId, state.care_log_id, state.previous_next_due,
+        state.previous_last_done, state.previous_last_done_by,
+      )
+      setCareUndo(null)
+      setCompletion(null)
+      setDoneIds(new Set())
+    } catch (error) {
+      console.error('undoCare failed:', error)
       setActionError(t.common.error)
     } finally {
       setSaving(null)
@@ -177,7 +218,7 @@ export function useCalendarActions(
           : t.calendar.moistureCheckResolvedWatered,
       )
       setPendingMoistureCheck(null)
-      onGroupChange?.()
+      groupChanged(pendingMoistureCheck, scheduleIds)
     } catch (error) {
       console.error('moistureChecks.resolve failed:', error)
       setActionError(t.common.error)
@@ -192,8 +233,10 @@ export function useCalendarActions(
     setCompletion(null)
     setSaving(event.id)
     try {
-      await skipCare(event.plant_id, event.type, event.schedule_id ?? undefined)
+      const undo = await skipCare(event.plant_id, event.type, event.schedule_id ?? undefined)
       setDoneIds(previous => new Set([...previous, event.id]))
+      setCompletion({ kind: 'skipped', plantId: event.plant_id, plantName: agendaPlantName(event, t.locale) })
+      setCareUndo(undo ? { plantId: event.plant_id, state: undo } : null)
     } catch (error) {
       console.error('skipCare failed:', error)
       setActionError(t.common.error)
@@ -204,12 +247,14 @@ export function useCalendarActions(
 
   return {
     actionError,
-    cancelMoistureCheck: () => setPendingMoistureCheck(null),
-    cancelWaterRound: () => setPendingWaterRound(null),
+    cancelMoistureCheck: () => { setActionError(null); setPendingMoistureCheck(null) },
+    cancelWaterRound: () => { setActionError(null); setPendingWaterRound(null) },
+    canUndoCare: careUndo !== null,
     clearCompletion: () => setCompletion(null),
     completion,
     confirmWaterRound,
     doneIds,
+    handleCareUndo,
     handleDone,
     handleGardenUndo,
     handleSkip,

@@ -12,8 +12,19 @@ let queue: Promise<unknown> = Promise.resolve()
  *  editor opens this map again; gone when the app itself is closed. */
 const unsaved = new Map<number, CanvasData>()
 
+/** A save without an answer by then counts as failed, so the ones behind it go on. */
+const MAX_SAVE_MS = 20_000
+
+function withLimit<T>(work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Layout save got no answer')), MAX_SAVE_MS)
+  })
+  return Promise.race([work, limit]).finally(() => clearTimeout(timer))
+}
+
 export function queueLayoutSave<T>(save: () => Promise<T>): Promise<T> {
-  const result = queue.then(save)
+  const result = queue.then(() => withLimit(save()))
   queue = result.catch(() => undefined)
   return result
 }

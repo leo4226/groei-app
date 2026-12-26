@@ -2,6 +2,7 @@
 
 import { act, createElement, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LanguageProvider } from '../../context/LanguageContext'
 import PlanningCalendarPage from './PlanningCalendarPage'
@@ -35,6 +36,15 @@ vi.mock('./PhenologyView', async () => {
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+let search = ''
+function UrlProbe() {
+  search = useLocation().search
+  return null
+}
+const page = (url = '/calendar') => createElement(MemoryRouter, { initialEntries: [url] },
+  createElement(LanguageProvider, null, createElement(PlanningCalendarPage)),
+  createElement(UrlProbe))
+
 describe('PlanningCalendarPage view navigation', () => {
   let container: HTMLDivElement
   let root: Root
@@ -59,7 +69,7 @@ describe('PlanningCalendarPage view navigation', () => {
 
   it('keeps one shared navigation before Month, Work Agenda, and Garden Year', () => {
     act(() => {
-      root.render(createElement(LanguageProvider, null, createElement(PlanningCalendarPage)))
+      root.render(page())
     })
 
     const navigation = container.querySelector('[data-calendar-view-navigation]')
@@ -93,7 +103,7 @@ describe('PlanningCalendarPage view navigation', () => {
     window.innerWidth = 720
 
     act(() => {
-      root.render(createElement(LanguageProvider, null, createElement(PlanningCalendarPage)))
+      root.render(page())
     })
 
     const navigation = container.querySelector('[data-calendar-view-navigation]')
@@ -107,7 +117,7 @@ describe('PlanningCalendarPage view navigation', () => {
 
   it('moves desktop Month to Work Agenda when the layout becomes narrow', () => {
     act(() => {
-      root.render(createElement(LanguageProvider, null, createElement(PlanningCalendarPage)))
+      root.render(page())
     })
     expect(container.querySelector('[data-active-calendar-view="month"]')).not.toBeNull()
 
@@ -118,5 +128,17 @@ describe('PlanningCalendarPage view navigation', () => {
 
     expect(container.querySelector('[data-active-calendar-view="work"]')).not.toBeNull()
     expect(container.querySelectorAll('[data-calendar-view-navigation] button')).toHaveLength(2)
+  })
+
+  it('keeps view and filter in the URL and opens there again', () => {
+    act(() => { root.render(page()) })
+    const buttons = () => Array.from(container.querySelectorAll<HTMLButtonElement>('[data-calendar-view-navigation] button'))
+    act(() => buttons()[1].click())
+    expect(search).toBe('?view=work')
+
+    act(() => root.unmount())
+    root = createRoot(container)
+    act(() => { root.render(page('/calendar?view=year&env=huis')) })
+    expect(container.querySelector('[data-active-calendar-view="year"]')).not.toBeNull()
   })
 })

@@ -1618,6 +1618,8 @@ export type Translations = {
     weatherContext: string
     weatherRecommendedAction: string
     weatherExplanationUnavailable: string
+    completionSkippedTitle: string
+    completionSkipped: (name: string | null) => string
     completionConfirmed: string
     completionPlant: (name: string | null) => string
     completionMap: (name: string | null) => string

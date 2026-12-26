@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from database import db_dep
 from auth import get_current_account
 from models import CalendarEventOut, WaterOutlookOut
-from services.warnings import compute_plant_warnings, CareWarning
+from services.warnings import CareWarning, compute_plant_warnings, weather_task_warning
 from services.scheduling import calculate_effective_interval
 from services.calendar_grouping import get_calendar_grouping_preferences
 from services.care_rhythm import (
@@ -37,7 +37,8 @@ router = APIRouter(tags=["calendar"])
 
 # Safety caps
 MAX_RANGE_DAYS = 366   # refuse ranges longer than a year
-MAX_OCCURRENCES = 200  # per schedule
+MAX_OCCURRENCES = 200  # per schedule, within the range asked for
+MAX_STEPS = 4000  # per schedule, on the way to that range (daily care: 10 years)
 MAX_ROUTINE_LOOKAHEAD_DAYS = 6  # latest preferred day before a due date
 AMSTERDAM_TZ = GARDEN_TZ
 UTC_TZ = ZoneInfo("UTC")
@@ -259,14 +260,14 @@ def _generate_occurrences(
     """
     occurrences: list[date] = []
     current = next_due
-    count = 0
 
-    while current <= to_dt and count < MAX_OCCURRENCES:
+    for _ in range(MAX_STEPS):
+        if current > to_dt or len(occurrences) >= MAX_OCCURRENCES:
+            break
         if current >= from_dt:
             occurrences.append(current)
         effective = calculate_effective_interval(interval_days, season_adjust, current)
         current = current + timedelta(days=effective)
-        count += 1
 
     return occurrences
 
@@ -555,9 +556,16 @@ async def list_calendar_events(
     group_outdoor: bool = Query(False),
     pin_overdue: bool = Query(False),
     include_history: bool = Query(False),
+    late_today: bool = Query(False),
     account = Depends(get_current_account),
     db = Depends(db_dep),
 ):
+    """Care in a range of days, with the warnings that belong to it.
+
+    `late_today` is the plan as the Month view shows it: work that is late
+    stands on today, once, and later rounds count from today, because doing it
+    today moves them all. Days before today then hold only what was done.
+    """
     try:
         from_dt = date.fromisoformat(from_)
         to_dt = date.fromisoformat(to)
@@ -571,6 +579,17 @@ async def list_calendar_events(
     # Validate env filter
     if env and env not in ('tuin', 'huis'):
         raise HTTPException(400, "env must be 'tuin' or 'huis'")
+
+    today_date = _water_pressure_today()
+    history_from = from_dt
+    if late_today:
+        if to_dt < today_date:
+            return await _completion_history(
+                db, household_id=account["household_id"],
+                from_dt=from_dt, to_dt=to_dt, env=env,
+            ) if include_history else []
+        pin_overdue = from_dt <= today_date
+        from_dt = max(from_dt, today_date)
 
     rhythm_config = await get_saved_care_rhythm_config(
         db, account["household_id"],
@@ -659,7 +678,7 @@ async def list_calendar_events(
             return await _completion_history(
                 db,
                 household_id=account["household_id"],
-                from_dt=from_dt,
+                from_dt=history_from,
                 to_dt=to_dt,
                 env=env,
             )
@@ -717,7 +736,6 @@ async def list_calendar_events(
 
     # 3. Group raw schedule rows by plant for warning computation
     from collections import defaultdict
-    today_date = _water_pressure_today()
 
     # Build enrichment cache from ALL raw schedules per plant. The SQL row uses
     # event-friendly aliases (`type`, `due_date`); normalize back to the shape
@@ -789,6 +807,10 @@ async def list_calendar_events(
             warning_metadata = weather_task_metadata(r.get("notes"))
             warning_id = warning_metadata.get("weather_warning_id") if warning_metadata else None
             warning_state = weather_states.get(warning_id, {}) if warning_id else {}
+            if warning_metadata and not enrichment.get("reason_nl"):
+                own = weather_task_warning(warning_metadata, today)
+                if own is not None:
+                    enrichment = _care_warning_to_dict(own)
             if ct == "moisture_check":
                 metadata = _moisture_metadata(r.get("notes"))
                 enrichment = {
@@ -852,7 +874,15 @@ async def list_calendar_events(
             )
             # A pinned agenda shows the stored outstanding job once. Future
             # recurrences are speculative until that job is completed.
-            if rhythm_config and pin_overdue and next_due < from_dt:
+            if late_today:
+                if next_due < today:
+                    occurrences = _generate_occurrences(
+                        today, interval_days, r.get("season_adjust"), from_dt, occurrence_to,
+                    )
+                    if pin_overdue:
+                        # The outstanding job itself, in place of today's round.
+                        occurrences = [next_due, *occurrences[1:]]
+            elif rhythm_config and pin_overdue and next_due < from_dt:
                 occurrences = [next_due]
             elif pin_overdue and next_due < from_dt <= to_dt:
                 # Late work is pinned to the first day, and later rounds count
@@ -946,7 +976,7 @@ async def list_calendar_events(
         events.extend(await _completion_history(
             db,
             household_id=account["household_id"],
-            from_dt=from_dt,
+            from_dt=history_from,
             to_dt=to_dt,
             env=env,
         ))

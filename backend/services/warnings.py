@@ -231,6 +231,44 @@ def _weather_warning(
     )
 
 
+def weather_task_warning(metadata: dict, today: date) -> CareWarning | None:
+    """The warning behind a stored frost or heat task, from what the task recorded.
+
+    The plant's own warnings do not always hold one: they skip plants in open
+    ground, and use another threshold.
+    """
+    care_type = metadata.get("care_type")
+    severity = metadata.get("severity")
+    value = metadata.get("value")
+    if (
+        care_type not in {"frost_protect", "heat_protect"}
+        or severity not in {"warning", "urgent"}
+        or not isinstance(value, (int, float))
+        or not metadata.get("forecast_date")
+    ):
+        return None
+    frost = care_type == "frost_protect"
+    forecast_date = _as_date(metadata["forecast_date"])
+    days_until = max(0, (forecast_date - today).days)
+    label_nl, label_en = _forecast_day_label(
+        days_until, metric="min_temp_c" if frost else "max_temp_c",
+    )
+    return _weather_warning(
+        care_type=care_type,
+        severity=severity,
+        message_nl=f"{'Kou' if frost else 'Hitte'} {label_nl}: {value:.0f}°C",
+        message_en=f"{'Cold' if frost else 'Heat'} {label_en}: {value:.0f}°C",
+        color=WEATHER_COLDHEAT_COLORS[f"{care_type}_{severity}"],
+        metric="min_temp_c" if frost else "max_temp_c",
+        value=value,
+        threshold=metadata.get("threshold"),
+        forecast_date=forecast_date,
+        days_until=days_until,
+        action_nl=FROST_ACTION_NL if frost else HEAT_ACTION_NL,
+        action_en=FROST_ACTION_EN if frost else HEAT_ACTION_EN,
+    )
+
+
 def canonical_weather_warning_id_for_fields(
     household_id: int,
     care_type: str,

@@ -141,6 +141,7 @@ export default function CalendarAgendaCard({
             saving={saving}
             onCheck={onDone}
             mapSlugs={mapSlugs}
+            readOnly={readOnly}
           />
         ))}
         <CalendarWeatherAdvisories

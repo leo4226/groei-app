@@ -116,8 +116,8 @@ export default function CalendarGrid({
     <section className="cal-card">
       <div className="week-header">
         <div className="wh-cell wh-num">wk</div>
-        {weekdayHeaders.map(h => (
-          <div key={h.label} className={`wh-cell ${h.weekend ? 'weekend' : ''}`}>{h.label}</div>
+        {weekdayHeaders.map((h, index) => (
+          <div key={index} className={`wh-cell ${h.weekend ? 'weekend' : ''}`}>{h.label}</div>
         ))}
       </div>
       <div

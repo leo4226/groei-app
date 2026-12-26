@@ -8,9 +8,11 @@ interface Props {
   saving: boolean
   onConfirm(scheduleIds: number[]): void | Promise<void>
   onCancel(): void
+  /** Saving failed. The page's own message is hidden behind this dialog. */
+  error?: string | null
 }
 
-export default function WateringRoundDialog({ event, saving, onConfirm, onCancel }: Props) {
+export default function WateringRoundDialog({ event, saving, onConfirm, onCancel, error }: Props) {
   const t = useT()
   const members = event.group_members ?? []
   const dialogRef = useRef<HTMLElement>(null)
@@ -115,6 +117,8 @@ export default function WateringRoundDialog({ event, saving, onConfirm, onCancel
             onSelectedChange={setSelected}
           />
         </div>
+
+        {error && <p role="alert" className="px-4 pb-3 text-sm text-overdue sm:px-5">{error}</p>}
 
         <footer className="grid grid-cols-1 gap-2 border-t border-border px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 sm:grid-cols-2 sm:px-5 sm:pb-4">
           <button

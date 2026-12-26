@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import Glyph, { type GlyphName } from '../../components/ui/Glyph'
 import { useT } from '../../context/LanguageContext'
 import MonthView from './MonthView'
@@ -7,7 +8,7 @@ import WorkAgendaView from './WorkAgendaView'
 import CalendarViewToggle from './CalendarViewToggle'
 import CalendarMoonMini from './CalendarMoonMini'
 import CalendarFieldNote from './CalendarFieldNote'
-import { deepLinkedDate, defaultCalendarView, type CalendarViewMode } from './calendarViewModel'
+import { deepLinkedDate, defaultCalendarView, readCalendarEnv, readCalendarView, type CalendarViewMode } from './calendarViewModel'
 import { useIsNarrow } from './useIsNarrow'
 import './calendar.css'
 
@@ -104,10 +105,20 @@ export default function PlanningCalendarPage() {
   const isNarrow = useIsNarrow(720)
   const t = useT()
   const today = new Date()
-  const [view, setView] = useState<CalendarViewMode>(() => defaultCalendarView(isNarrow))
-  const [env, setEnv] = useState('all')
+  // View, filter and day are kept in the URL as well, so going back from a
+  // plant returns to the same place. The menu opens a fresh calendar.
+  const [params, setParams] = useSearchParams()
+  const remember = useCallback((key: 'view' | 'env' | 'date', value: string) => {
+    setParams(previous => {
+      const next = new URLSearchParams(previous)
+      next.set(key, value)
+      return next
+    }, { replace: true })
+  }, [setParams])
+  const [view, setView] = useState<CalendarViewMode>(() => readCalendarView(params) ?? defaultCalendarView(isNarrow))
+  const [env, setEnv] = useState(() => readCalendarEnv(params))
   // Events in the personal-calendar feed link to `/calendar?date=…`.
-  const [deepLink] = useState(() => deepLinkedDate(window.location.search))
+  const [deepLink] = useState(() => deepLinkedDate(params))
   const [displayedMonth, setDisplayedMonth] = useState(() => (
     deepLink ? { year: deepLink.year, month1: deepLink.month1 } : {
       year: today.getFullYear(),
@@ -120,10 +131,19 @@ export default function PlanningCalendarPage() {
     if (isNarrow && view === 'month') setView('work')
   }, [isNarrow, view])
 
-  const environmentFilter = <EnvironmentFilter env={env} onChange={setEnv} />
+  const changeView = (next: CalendarViewMode) => {
+    setView(next)
+    remember('view', next)
+  }
+  const changeEnv = (next: string) => {
+    setEnv(next)
+    remember('env', next)
+  }
+
+  const environmentFilter = <EnvironmentFilter env={env} onChange={changeEnv} />
   const viewNavigation = (
     <nav className="calendar-view-navigation" data-calendar-view-navigation aria-label={t.calendar.heading}>
-      <CalendarViewToggle view={view} availableModes={availableModes} onSet={setView} />
+      <CalendarViewToggle view={view} availableModes={availableModes} onSet={changeView} />
     </nav>
   )
 
@@ -138,13 +158,14 @@ export default function PlanningCalendarPage() {
       />
       {view === 'month' ? (
         <MonthView
-          onSetView={setView}
+          onSetView={changeView}
           env={env}
           environmentFilter={environmentFilter}
           viewNavigation={viewNavigation}
           year={displayedMonth.year}
           month1={displayedMonth.month1}
           initialSelectedIso={deepLink?.iso}
+          onSelectedChange={iso => remember('date', iso)}
           onMonthChange={(year, month1) => setDisplayedMonth({ year, month1 })}
         />
       ) : (
@@ -153,7 +174,7 @@ export default function PlanningCalendarPage() {
             env={env}
             environmentFilter={environmentFilter}
             viewNavigation={viewNavigation}
-            onSetView={setView}
+            onSetView={changeView}
           />
         ) : (
           <PhenologyView

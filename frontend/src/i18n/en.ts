@@ -1662,6 +1662,8 @@ export const en: Translations = {
     weatherContext: 'Weather context',
     weatherRecommendedAction: 'Recommended action',
     weatherExplanationUnavailable: 'Weather explanation unavailable',
+    completionSkippedTitle: 'Skipped',
+    completionSkipped: (name) => `${name || 'The plant'} is planned again for the next time.`,
     completionConfirmed: 'Care logged',
     completionPlant: (name) => `Care for ${name || 'the plant'} was logged.`,
     completionMap: (name) => `Garden care for ${name || 'the map'} was logged.`,

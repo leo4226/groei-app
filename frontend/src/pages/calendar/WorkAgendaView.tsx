@@ -50,12 +50,14 @@ export default function WorkAgendaView({ env, environmentFilter, viewNavigation,
   )
   const {
     actionError,
+    canUndoCare,
     cancelMoistureCheck,
     cancelWaterRound,
     clearCompletion,
     completion,
     confirmWaterRound,
     doneIds,
+    handleCareUndo,
     handleDone,
     handleGardenUndo,
     handleSkip,
@@ -88,6 +90,8 @@ export default function WorkAgendaView({ env, environmentFilter, viewNavigation,
             completion={completion}
             mapSlugs={mapSlugs}
             onDismiss={clearCompletion}
+            onUndo={canUndoCare ? handleCareUndo : undefined}
+            undoing={saving === 'undo-care'}
           />
           <CalendarRefreshNotice error={refreshError} onRetry={retry} />
           {moistureNotice && (
@@ -134,6 +138,7 @@ export default function WorkAgendaView({ env, environmentFilter, viewNavigation,
           saving={saving === pendingWaterRound.id}
           onConfirm={confirmWaterRound}
           onCancel={cancelWaterRound}
+          error={actionError}
         />
       )}
       {pendingMoistureCheck && (
@@ -142,6 +147,7 @@ export default function WorkAgendaView({ env, environmentFilter, viewNavigation,
           saving={saving === pendingMoistureCheck.id}
           onResolve={resolveMoistureCheck}
           onCancel={cancelMoistureCheck}
+          error={actionError}
         />
       )}
     </section>
