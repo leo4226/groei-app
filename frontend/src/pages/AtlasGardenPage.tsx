@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { atlas } from '../api/client'
 import { useT } from '../context/LanguageContext'
+import { plantDisplayName } from '../utils/plantDisplayName'
 import MapView from '../components/map/MapView'
 import Glyph from '../components/ui/Glyph'
 import { MONTH_LETTERS, flowerBarHeights } from './atlasModel'
@@ -22,22 +23,23 @@ import type { PublicGardenDetail } from '../types'
 export default function AtlasGardenPage() {
   const { slug } = useParams<{ slug: string }>()
   const navigate = useNavigate()
+  const cameFromAtlas = Boolean((useLocation().state as { fromAtlas?: boolean } | null)?.fromAtlas)
   const t = useT()
 
   const [garden, setGarden] = useState<PublicGardenDetail | null>(null)
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(false)
+  const [error, setError] = useState<'missing' | 'failed' | null>(null)
   const [retryKey, setRetryKey] = useState(0)
 
   useEffect(() => {
     if (!slug) return
     let cancelled = false
     setLoading(true)
-    setError(false)
+    setError(null)
     setGarden(null)
     atlas.get(slug)
       .then((g) => { if (!cancelled) setGarden(g) })
-      .catch(() => { if (!cancelled) setError(true) })
+      .catch((e: { status?: number }) => { if (!cancelled) setError(e.status === 404 ? 'missing' : 'failed') })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
   }, [slug, retryKey])
@@ -46,6 +48,12 @@ export default function AtlasGardenPage() {
   const plants = useMemo(() => (garden ? garden.plants.map(publicPlantToMapPlant) : []), [garden])
   const viewBox = useMemo(() => (garden ? publicGardenViewBox(garden) : undefined), [garden])
   const bounds = useMemo(() => (garden ? publicGardenBounds(garden) ?? undefined : undefined), [garden])
+
+  // Really back, so the list still has its filters and position.
+  function backToList() {
+    if (cameFromAtlas) navigate(-1)
+    else navigate('/atlas')
+  }
 
   if (loading) {
     return (
@@ -59,13 +67,16 @@ export default function AtlasGardenPage() {
   if (error || !garden || !map) {
     return (
       <div className="p-6 text-center">
-        <p className="text-sm text-text-muted mb-4">{t.atlas.notFound}</p>
+        <p className="text-sm text-text-muted mb-4">
+          {error === 'failed' ? t.atlas.gardenLoadFailed : t.atlas.notFound}
+        </p>
+        {/* Trying again can't bring back a garden that is no longer shared. */}
         <button
-          onClick={() => setRetryKey((k) => k + 1)}
+          onClick={() => (error === 'failed' ? setRetryKey((k) => k + 1) : backToList())}
           className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-sm font-semibold text-white transition-transform active:scale-95"
         >
-          <Glyph name="refresh" size={14} />
-          {t.atlas.retry}
+          <Glyph name={error === 'failed' ? 'refresh' : 'arrow-left'} size={14} />
+          {error === 'failed' ? t.atlas.retry : t.atlas.backToAtlas}
         </button>
       </div>
     )
@@ -78,7 +89,7 @@ export default function AtlasGardenPage() {
       {/* Header */}
       <div className="px-4 pt-4 pb-3 flex items-center justify-between gap-3 border-b border-border-soft">
         <button
-          onClick={() => navigate('/atlas')}
+          onClick={backToList}
           className="inline-flex items-center gap-1.5 text-sm font-medium text-text-muted hover:text-text transition-colors"
         >
           <Glyph name="arrow-left" size={16} />
@@ -105,7 +116,7 @@ export default function AtlasGardenPage() {
               <span className="text-text-muted"> {t.atlas.detail.scoreLabel}</span>
             </div>
             <div className="text-text-muted">
-              {garden.species_count} {t.atlas.detail.speciesLabel} · {garden.plant_count} {t.atlas.detail.plantLabel}
+              {t.atlas.card.speciesCount(garden.species_count)} · {t.atlas.card.plantCount(garden.plant_count)}
             </div>
           </div>
 
@@ -155,16 +166,17 @@ export default function AtlasGardenPage() {
             <p className="text-sm text-text-muted">{t.atlas.detail.noPlants}</p>
           ) : (
             <ul className="divide-y divide-border-soft border border-border rounded-xl bg-paper overflow-hidden">
-              {garden.plants.map((p) => (
-                <li key={p.id} className="px-4 py-2.5 flex items-baseline justify-between gap-3">
-                  <span className="text-sm text-text italic">
-                    {p.latin_name || p.name}
+              {garden.plants.map((p) => {
+                const common = plantDisplayName({ ...p, species: p.latin_name }, t.locale)
+                return <li key={p.id} className="px-4 py-2.5 flex items-baseline justify-between gap-3">
+                  <span className={`text-sm text-text ${p.latin_name ? 'italic' : ''}`}>
+                    {p.latin_name || common}
                   </span>
-                  {p.latin_name && p.name !== p.latin_name && (
-                    <span className="text-xs text-text-muted shrink-0">{p.name}</span>
+                  {p.latin_name && common !== p.latin_name && (
+                    <span className="text-xs text-text-muted shrink-0">{common}</span>
                   )}
                 </li>
-              ))}
+              })}
             </ul>
           )}
         </div>

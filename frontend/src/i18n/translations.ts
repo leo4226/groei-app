@@ -36,7 +36,11 @@ export type Translations = {
     retry: string
     emptyTitle: string
     emptyLede: string
+    noMatchTitle: string
+    noMatchLede: string
+    clearFilters: string
     notFound: string
+    gardenLoadFailed: string
     backToAtlas: string
     card: {
       plantCount: (n: number) => string
@@ -47,8 +51,6 @@ export type Translations = {
     detail: {
       backLabel: string
       scoreLabel: string
-      speciesLabel: string
-      plantLabel: string
       floweringMonthsLabel: string
       plantsTitle: string
       noPlants: string

@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
-import { atlas, type AtlasSort } from '../api/client'
+import { Link, useSearchParams } from 'react-router-dom'
+import { atlas } from '../api/client'
 import { useT } from '../context/LanguageContext'
 import PageMasthead from '../components/ui/PageMasthead'
 import Glyph from '../components/ui/Glyph'
-import { MONTH_LETTERS, monthShortNames, flowerBarHeights } from './atlasModel'
+import { ATLAS_SCORES, MONTH_LETTERS, monthShortNames, flowerBarHeights, readAtlasFilters } from './atlasModel'
 import type { PublicGardenSummary } from '../types'
-
-const SCORE_STEPS = [0, 20, 40, 60, 80]
 
 /**
  * Public garden atlas — browse/filter surface for opt-in gardens (#804).
@@ -17,39 +15,65 @@ const SCORE_STEPS = [0, 20, 40, 60, 80]
 export default function AtlasPage() {
   const t = useT()
   const [gardens, setGardens] = useState<PublicGardenSummary[] | null>(null)
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
   const [retryKey, setRetryKey] = useState(0)
 
-  // Filter state. City is debounced; the rest apply immediately.
-  const [city, setCity] = useState('')
-  const [cityInput, setCityInput] = useState('')
-  const [month, setMonth] = useState<number | 0>(0)
-  const [minScore, setMinScore] = useState<number | 0>(0)
-  const [sort, setSort] = useState<AtlasSort>('score')
+  // The filters live in the URL, so "back" from a garden finds the same list.
+  const [params, setParams] = useSearchParams()
+  const { city, month, minScore, sort } = readAtlasFilters(params)
+  const filtered = city !== '' || month !== 0 || minScore !== 0
 
-  const cityTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const setFilter = useCallback((key: 'city' | 'month' | 'score' | 'sort', value: string) => {
+    setParams((prev) => {
+      const next = new URLSearchParams(prev)
+      if (value) next.set(key, value)
+      else next.delete(key)
+      return next
+    }, { replace: true })
+  }, [setParams])
 
-  const load = useCallback(async (filters: { city?: string; month?: number; min_score?: number; sort?: AtlasSort }) => {
+  // Typing runs ahead of the URL; `cityWritten` tells our own write from
+  // someone opening Atlas afresh or going back.
+  const [cityInput, setCityInput] = useState(city)
+  const cityWritten = useRef(city)
+  useEffect(() => {
+    if (city === cityWritten.current) return
+    cityWritten.current = city
+    setCityInput(city)
+  }, [city])
+  useEffect(() => {
+    const typed = cityInput.trim()
+    if (typed === cityWritten.current) return
+    const timer = setTimeout(() => {
+      cityWritten.current = typed
+      setFilter('city', typed)
+    }, 350)
+    return () => clearTimeout(timer)
+  }, [cityInput, setFilter])
+
+  // The previous list stays on screen while a new filter loads, and an answer
+  // to an older filter is ignored.
+  useEffect(() => {
+    let cancelled = false
+    setLoading(true)
     setError(false)
-    setGardens(null)
-    try {
-      const rows = await atlas.list(filters)
-      setGardens(rows)
-    } catch {
-      setError(true)
-      setGardens([])
-    }
-  }, [])
+    atlas.list({ city, month: month || undefined, min_score: minScore || undefined, sort })
+      .then((rows) => { if (!cancelled) setGardens(rows) })
+      .catch(() => { if (!cancelled) setError(true) })
+      .finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
+  }, [city, month, minScore, sort, retryKey])
 
-  useEffect(() => {
-    load({ city, month: month || undefined, min_score: minScore || undefined, sort })
-  }, [load, city, month, minScore, sort, retryKey])
-
-  // Debounce the city text field so typing doesn't fire a request per keystroke.
-  useEffect(() => {
-    cityTimer.current = setTimeout(() => setCity(cityInput.trim()), 350)
-    return () => clearTimeout(cityTimer.current)
-  }, [cityInput])
+  function clearFilters() {
+    cityWritten.current = ''
+    setCityInput('')
+    setParams((prev) => {
+      const next = new URLSearchParams(prev)
+      for (const key of ['city', 'month', 'score']) next.delete(key)
+      return next
+    }, { replace: true })
+  }
 
   const monthNames = monthShortNames(t.locale)
 
@@ -79,7 +103,7 @@ export default function AtlasPage() {
             <span className="block text-xs font-medium text-text-muted mb-1">{t.atlas.filters.monthLabel}</span>
             <select
               value={month}
-              onChange={(e) => setMonth(Number(e.target.value) as number | 0)}
+              onChange={(e) => setFilter('month', e.target.value === '0' ? '' : e.target.value)}
               className="w-full border border-border rounded-xl px-3 py-2 text-sm bg-bg text-text"
             >
               <option value={0}>{t.atlas.filters.monthAny}</option>
@@ -93,11 +117,11 @@ export default function AtlasPage() {
             <span className="block text-xs font-medium text-text-muted mb-1">{t.atlas.filters.scoreLabel}</span>
             <select
               value={minScore}
-              onChange={(e) => setMinScore(Number(e.target.value) as number | 0)}
+              onChange={(e) => setFilter('score', e.target.value === '0' ? '' : e.target.value)}
               className="w-full border border-border rounded-xl px-3 py-2 text-sm bg-bg text-text"
             >
               <option value={0}>{t.atlas.filters.scoreAny}</option>
-              {SCORE_STEPS.filter((s) => s > 0).map((s) => (
+              {ATLAS_SCORES.map((s) => (
                 <option key={s} value={s}>{`${s}+`}</option>
               ))}
             </select>
@@ -107,7 +131,7 @@ export default function AtlasPage() {
             <span className="block text-xs font-medium text-text-muted mb-1">{t.atlas.filters.sortLabel}</span>
             <select
               value={sort}
-              onChange={(e) => setSort(e.target.value as AtlasSort)}
+              onChange={(e) => setFilter('sort', e.target.value === 'score' ? '' : e.target.value)}
               className="w-full border border-border rounded-xl px-3 py-2 text-sm bg-bg text-text"
             >
               <option value="score">{t.atlas.filters.sortScore}</option>
@@ -140,18 +164,27 @@ export default function AtlasPage() {
         {gardens !== null && !error && gardens.length === 0 && (
           <div className="py-16 text-center">
             <div className="mb-3 text-text-soft"><Glyph name="compass" size={40} /></div>
-            <h2 className="font-heading text-lg font-medium text-text mb-1">{t.atlas.emptyTitle}</h2>
-            <p className="text-sm text-text-muted max-w-sm mx-auto">{t.atlas.emptyLede}</p>
+            <h2 className="font-heading text-lg font-medium text-text mb-1">{filtered ? t.atlas.noMatchTitle : t.atlas.emptyTitle}</h2>
+            <p className="text-sm text-text-muted max-w-sm mx-auto">{filtered ? t.atlas.noMatchLede : t.atlas.emptyLede}</p>
+            {filtered && (
+              <button
+                onClick={clearFilters}
+                className="mt-4 rounded-full border border-border bg-surface px-4 py-2 text-sm font-semibold text-text transition-colors hover:border-primary/50"
+              >
+                {t.atlas.clearFilters}
+              </button>
+            )}
           </div>
         )}
 
         {/* Cards */}
         {gardens !== null && !error && gardens.length > 0 && (
-          <ul className="space-y-3">
+          <ul className={`space-y-3 transition-opacity ${loading ? 'opacity-60' : ''}`} aria-busy={loading}>
             {gardens.map((g) => (
               <li key={g.slug}>
                 <Link
                   to={`/atlas/${g.slug}`}
+                  state={{ fromAtlas: true }}
                   className="block rounded-2xl border border-border bg-paper p-4 transition-colors hover:border-primary/40"
                 >
                   <div className="flex items-start justify-between gap-3">
