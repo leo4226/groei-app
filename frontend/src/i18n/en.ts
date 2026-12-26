@@ -319,6 +319,8 @@ export const en: Translations = {
       unsaved: 'Unsaved changes',
     },
     unreadable: 'The saved layout of this map could not be read. Editing is blocked so it does not get overwritten.',
+    notSaved: 'Not saved. Check your connection and try again.',
+    fenceExists: 'There are fences already. Add a fence around the garden anyway?',
     saveFailed: {
       title: 'Your changes are not saved',
       body: 'Floreren could not save this layout. Check your connection and try again. Your work is still here.',
@@ -1990,6 +1992,10 @@ export const en: Translations = {
 
   // ── Add Object sheet ─────────────────────────────────────
   addObject: {
+    presets: {
+      'Round pot': 'Round pot', 'Square pot': 'Square pot', Planter: 'Planter', 'Corten ring': 'Corten ring', 'Raised bed': 'Raised bed',
+      'Stepping stone': 'Stepping stone', Bench: 'Bench', Table: 'Table', Chair: 'Chair', 'Rain barrel': 'Rain barrel',
+    },
     materials: { terracotta: 'Terracotta', plastic: 'Plastic', wood: 'Wood', corten: 'Corten steel', stone: 'Stone' },
     kinds: {
       pot: 'Pot', planter: 'Planter', raised_bed: 'Raised bed', furniture: 'Garden object',

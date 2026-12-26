@@ -319,6 +319,8 @@ export const nl: Translations = {
       unsaved: 'Niet opgeslagen',
     },
     unreadable: 'De opgeslagen layout van deze kaart kon niet worden gelezen. Bewerken is geblokkeerd, zodat hij niet wordt overschreven.',
+    notSaved: 'Niet opgeslagen. Controleer je verbinding en probeer het opnieuw.',
+    fenceExists: 'Er staan al hekken. Toch een omheining rondom de tuin toevoegen?',
     saveFailed: {
       title: 'Je wijzigingen zijn niet opgeslagen',
       body: 'Floreren kon deze layout niet opslaan. Controleer je verbinding en probeer het opnieuw. Je werk staat er nog.',
@@ -1992,6 +1994,10 @@ export const nl: Translations = {
 
   // ── Add Object sheet ─────────────────────────────────────
   addObject: {
+    presets: {
+      'Round pot': 'Ronde pot', 'Square pot': 'Vierkante pot', Planter: 'Plantenbak', 'Corten ring': 'Cortenstalen ring', 'Raised bed': 'Verhoogd bed',
+      'Stepping stone': 'Stapsteen', Bench: 'Bank', Table: 'Tafel', Chair: 'Stoel', 'Rain barrel': 'Regenton',
+    },
     materials: { terracotta: 'Terracotta', plastic: 'Kunststof', wood: 'Hout', corten: 'Cortenstaal', stone: 'Steen' },
     kinds: {
       pot: 'Pot', planter: 'Plantenbak', raised_bed: 'Verhoogd bed', furniture: 'Tuinobject',

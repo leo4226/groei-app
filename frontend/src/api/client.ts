@@ -16,6 +16,9 @@ type ApiOptions = {
   /** The server recognises this request when it arrives twice, so a write may
    * be resent after a dropped connection. */
   repeatable?: boolean
+  /** Let the request finish when the app is closed meanwhile. Browsers allow
+   * this for small bodies only; a larger one is sent the normal way. */
+  keepalive?: boolean
 }
 
 /** Machine-readable outages the API names, so the app can explain itself.
@@ -90,7 +93,9 @@ export async function apiRequest<T>(method: string, path: string, options: ApiOp
     init.body = options.form
   } else if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json'
-    init.body = JSON.stringify(options.body)
+    const body = JSON.stringify(options.body)
+    init.body = body
+    if (options.keepalive && new Blob([body]).size < 60_000) init.keepalive = true
   }
 
   const res = await fetch(url, init)
@@ -559,7 +564,7 @@ export const species = {
 export const maps = {
   list:    ()                                                                                                     => apiWithTimeout<MapInfo[]>('GET', '/maps'),
   create:  (data: { name: string; map_type?: string; lat?: number; lon?: number; bearing?: number; is_public?: boolean; photos_public?: boolean })             => api<MapInfo>('POST', '/maps', { body: data }),
-  update:  (id: number, data: { name?: string; canvas_data?: string; map_type?: string; lat?: number; lon?: number; bearing?: number; streek_slug?: string | null; is_public?: boolean; photos_public?: boolean }) => api<MapInfo>('PUT', `/maps/${id}`, { body: data }),
+  update:  (id: number, data: { name?: string; canvas_data?: string; map_type?: string; lat?: number; lon?: number; bearing?: number; streek_slug?: string | null; is_public?: boolean; photos_public?: boolean }) => api<MapInfo>('PUT', `/maps/${id}`, { body: data, keepalive: data.canvas_data !== undefined }),
   delete:  (id: number)                                                                                          => api<void>('DELETE', `/maps/${id}`),
   byId:    (id: number)                                                                                          => api<MapInfo>('GET', `/maps/by-id/${id}`),
   detail:  (slug: string)                                                                                        => api<MapDetail>('GET', `/maps/${slug}`),

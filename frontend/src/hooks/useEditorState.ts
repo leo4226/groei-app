@@ -100,6 +100,11 @@ const UNDOABLE = new Set([
   'SET_SCALE', 'SET_MAP_TYPE', 'SET_UNDERLAY',
 ])
 
+/** Continuous edits: a drag, a slider or typing sends many of these for what
+ *  is one change to the person making it. */
+const CONTINUOUS = new Set(['UPDATE_ZONE', 'UPDATE_WALL_ELEMENT', 'UPDATE_SHADOW_CASTER', 'SET_SCALE'])
+const COALESCE_MS = 800
+
 const MAX_HISTORY = 60
 
 // ── Reducer ──────────────────────────────────────────────────────────────────
@@ -340,9 +345,21 @@ export function useEditorState() {
   const historyRef = useRef<Snapshot[]>([])
   const [historyLength, setHistoryLength] = useState(0)
 
-  // Track the last push so we can coalesce rapid UPDATE_ZONE calls during drag.
-  // Without coalescing, every mousemove creates a separate undo step.
-  const lastPushRef = useRef<{ actionType: string; zoneId?: string; time: number } | null>(null)
+  // The last continuous edit, to tell whether the next one belongs to it.
+  // Without this, every mouse move of a drag is an undo step of its own.
+  const lastEditRef = useRef<{ key: string; time: number } | null>(null)
+  // True while a pointer is down on the canvas: everything it changes, also
+  // the rooms that move along with a house, is one step.
+  const gestureRef = useRef(false)
+
+  const beginGesture = useCallback(() => {
+    gestureRef.current = true
+    lastEditRef.current = null
+  }, [])
+  const endGesture = useCallback(() => {
+    gestureRef.current = false
+    lastEditRef.current = null
+  }, [])
 
   function snapState(s: EditorState): Snapshot {
     return { zones: s.zones, wallElements: s.wallElements, shadowCasters: s.shadowCasters, scalePxPerM: s.scalePxPerM, mapType: s.mapType, underlay: s.underlay }
@@ -352,29 +369,16 @@ export function useEditorState() {
   const dispatchWithHistory = useCallback((action: Action) => {
     if (UNDOABLE.has(action.type)) {
       const now = Date.now()
-      const last = lastPushRef.current
+      const last = lastEditRef.current
+      const key = CONTINUOUS.has(action.type) ? `${action.type}:${'id' in action ? action.id : ''}` : null
+      const sameEdit = key !== null && last !== null &&
+        (gestureRef.current || (last.key === key && now - last.time < COALESCE_MS))
 
-      // Coalesce drag: if UPDATE_ZONE fires repeatedly on the same zone within
-      // 800 ms, collapse all moves into one undo step.
-      const coalesce =
-        action.type === 'UPDATE_ZONE' &&
-        last?.actionType === 'UPDATE_ZONE' &&
-        'id' in action && last?.zoneId === (action as { id: string }).id &&
-        now - last.time < 800
-
-      if (!coalesce) {
-        const snap = snapState(stateRef.current)
-        historyRef.current = [...historyRef.current.slice(-(MAX_HISTORY - 1)), snap]
+      if (!sameEdit) {
+        historyRef.current = [...historyRef.current.slice(-(MAX_HISTORY - 1)), snapState(stateRef.current)]
         setHistoryLength(historyRef.current.length)
-        lastPushRef.current = {
-          actionType: action.type,
-          zoneId: action.type === 'UPDATE_ZONE' ? (action as { id: string }).id : undefined,
-          time: now,
-        }
-      } else if (lastPushRef.current) {
-        // Refresh timestamp so coalescing window stays open while dragging
-        lastPushRef.current.time = now
       }
+      lastEditRef.current = key === null ? null : { key, time: now }
     }
     dispatch(action)
   }, []) // stable — reads state through stateRef
@@ -388,7 +392,7 @@ export function useEditorState() {
     // Clear history on load so you can't undo past a page load
     historyRef.current = []
     setHistoryLength(0)
-    lastPushRef.current = null
+    lastEditRef.current = null
     dispatch({ type: 'LOAD', data })
   }, [])
 
@@ -398,7 +402,7 @@ export function useEditorState() {
     const snapshot = history[history.length - 1]
     historyRef.current = history.slice(0, -1)
     setHistoryLength(historyRef.current.length)
-    lastPushRef.current = null   // reset coalescing after undo
+    lastEditRef.current = null   // reset coalescing after undo
     dispatch({ type: 'UNDO', snapshot })
   }, [])
 
@@ -555,6 +559,8 @@ export function useEditorState() {
     canUndo: historyLength > 0,
     loadCanvasData,
     undo,
+    beginGesture,
+    endGesture,
     addZone,
     updateZone,
     deleteZone,

@@ -284,6 +284,8 @@ export type Translations = {
     }
     // Read-only block screen for viewer accounts (the editor is a write surface)
     unreadable: string
+    notSaved: string
+    fenceExists: string
     saveFailed: { title: string; body: string; keepEditing: string; leave: string }
     readOnlyTitle: string     // "Layout editing is for editors"
     readOnlyBody: string      // "You can view this map, but only editors can change its layout."
@@ -1683,6 +1685,7 @@ export type Translations = {
 
   // ── Add Object sheet ────────────────────────────────────────────
   addObject: {
+    presets: Record<string, string>  // by the preset's own (English) label
     materials: Record<string, string>
     kinds: Record<string, string>  // object types and presets
     title: string  // "Add object"

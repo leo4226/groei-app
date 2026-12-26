@@ -245,7 +245,9 @@ interface Props {
   selectedObjectId: number | null
   onMoveObject: (objectId: number, x: number, y: number) => void
   onSelectObject: (id: number | null) => void
-  onObjectCreated: () => void
+  /** A pointer goes down on, or comes up from, the canvas: one undo step. */
+  onGestureStart?: () => void
+  onGestureEnd?: () => void
   onPlaceObject: (preset: ObjectPreset, svgX: number, svgY: number) => void
   shadowMode?: boolean
   underlay?: MapUnderlay | null
@@ -313,7 +315,7 @@ export default function EditorCanvas({
   perimeterPolygon,
   onAddZone, onUpdateZone, onUpdateWallElement, onSelectZone, onSelectWallElement, onPlaceWallElement,
   onAddShadowCaster, onUpdateShadowCaster, onSelectShadowCaster,
-  selectedObjectId, onMoveObject, onSelectObject,
+  selectedObjectId, onMoveObject, onSelectObject, onGestureStart, onGestureEnd,
   onPlaceObject,
   shadowCasterPreset,
   shadowMode = false,
@@ -1000,10 +1002,11 @@ export default function EditorCanvas({
         viewBox={`0 0 ${CANVAS_W} ${CANVAS_H}`}
         className="w-full h-full border border-border rounded-lg bg-[#f5f3ee]"
         style={{ touchAction: 'none', cursor: isPlacingWallElement ? 'crosshair' : activeTool === 'shadow_caster' || activeTool === 'place_object' ? 'crosshair' : 'default' }}
+        onPointerDownCapture={onGestureStart}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
+        onPointerUp={() => { handlePointerUp(); onGestureEnd?.() }}
+        onPointerCancel={() => { handlePointerUp(); onGestureEnd?.() }}
         onPointerLeave={handlePointerLeave}
         onWheel={handleWheel}
       >
