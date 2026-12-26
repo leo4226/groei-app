@@ -46,6 +46,10 @@ Verify features in a desktop browser. Mobile testing not required during develop
   - The refresh token is stored encrypted with a key derived from `JWT_SECRET`; a new `JWT_SECRET` means every member reconnects.
   - Off, and hidden in the UI, unless `OUTLOOK_CLIENT_ID` and `OUTLOOK_CLIENT_SECRET` are set on Fly. Setup: `docs/outlook-setup.md`.
 
+### Page changes
+
+All pages share one scroll container (`<main>` in `App.tsx`). `useScrollMemory` opens a new page at the top and returns to the old position on "back". A list page keeps its search and filters in the URL so "back" finds the same list (`usePlantFilters`).
+
 ### Database
 
 - **Postgres only** — SQLite was dropped; the backend requires `DATABASE_URL` (asyncpg) even for local dev. Set in `backend/.env`. Leftover `backend/*.db` SQLite files are unused.
@@ -54,6 +58,8 @@ Verify features in a desktop browser. Mobile testing not required during develop
 - Schema migrations: Alembic (`backend/alembic/`); prod runs `alembic upgrade head` on every Fly deploy.
 
 ## Project structure
+
+**Which files make up a screen: `docs/agents/code-map.md`**, by menu, with components, routers and services. The outline:
 
 ```
 Floreren/

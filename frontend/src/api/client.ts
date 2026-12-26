@@ -667,6 +667,7 @@ export const calendar = {
 // primes it and several pages ask again on mount. One request serves them all
 // for a few minutes; a failure is not remembered, so the next call retries.
 const ICON_CATALOG_TTL_MS = 10 * 60 * 1000
+let iconCatalogLoaded: PlantIcon[] = []
 let iconCatalogRequest: { at: number; promise: Promise<PlantIcon[]> } | null = null
 
 function loadIconCatalog(): Promise<PlantIcon[]> {
@@ -675,7 +676,8 @@ function loadIconCatalog(): Promise<PlantIcon[]> {
   }
   const promise = api<PlantIcon[]>('GET', '/icon-catalog').then((entries) => {
     indexIconUrls(entries)
-    return entries.slice().sort((a, b) => a.name.localeCompare(b.name))
+    iconCatalogLoaded = entries.slice().sort((a, b) => a.name.localeCompare(b.name))
+    return iconCatalogLoaded
   })
   const request = { at: Date.now(), promise }
   iconCatalogRequest = request
@@ -688,6 +690,9 @@ function loadIconCatalog(): Promise<PlantIcon[]> {
 export const icons = {
   /** Each caller gets its own copy, so sorting or filtering it is safe. */
   catalog: async (): Promise<PlantIcon[]> => (await loadIconCatalog()).slice(),
+  /** What was loaded last, without waiting: draws a revisited page at its final
+   * height at once. Still ask `catalog` for the current list. */
+  loaded: (): PlantIcon[] => iconCatalogLoaded,
   sync: async (): Promise<IconSyncResult> => {
     const result = await api<IconSyncResult>('POST', '/icon-catalog/sync')
     iconCatalogRequest = null

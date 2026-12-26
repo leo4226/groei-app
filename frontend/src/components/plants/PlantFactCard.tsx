@@ -27,7 +27,7 @@ export default function PlantFactCard() {
     <div className="card" style={{ borderRadius: 14, overflow: 'hidden', marginBottom: 18, position: 'relative' }}>
       <button
         onClick={dismiss}
-        aria-label="Sluiten"
+        aria-label={t.plantsPage.closeFact}
         style={{
           position: 'absolute', top: 10, right: 12,
           background: 'none', border: 'none', cursor: 'pointer',
