@@ -888,7 +888,7 @@ class WeedSightingCreate(BaseModel):
     map_x: float
     map_y: float
     notes: str | None = None
-    sighted_at: str | None = None  # date string
+    sighted_at: date | None = None
     photo_data: str | None = None  # base64 data URL
 
 

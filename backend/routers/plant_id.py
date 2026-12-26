@@ -775,9 +775,12 @@ async def _bioclip_identify(image_bytes_list: list[bytes], db, lang: str = "nl",
             deduped.append(cand)
     out = deduped[:_MAX_CANDIDATES]
 
-    top1 = matches[0][1]
-    top2 = matches[1][1] if len(matches) > 1 else None
-    confidence = _classify_confidence(top1, top2)
+    # From the list people see: a hybrid stored under two spellings would
+    # otherwise compete with itself and make a clear match look doubtful.
+    confidence = (
+        _classify_confidence(out[0].confidence, out[1].confidence if len(out) > 1 else None)
+        if out else "no_match"
+    )
     logger.info(
         "BioCLIP identify completed raw_matches=%d candidates=%d confidence=%s "
         "engine_ms=%s user_ref_ms=%.1f details_ms=%.1f total_ms=%.1f skipped_lazy_enrichment=%d",

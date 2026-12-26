@@ -133,3 +133,41 @@ async def test_detail_field_observation_returns_photo_and_field_guide_data(clien
     }
     assert body["flowering_months"] == [3, 4, 5]
     assert body["native_status"] == "native"
+
+
+class _Row(dict):
+    """A row as Postgres returns it: DATE columns are dates, not text."""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sent", [{"sighted_at": "2026-12-26"}, {}])
+async def test_the_day_reaches_postgres_as_a_date(client, field_observation_db, auth_header, monkeypatch, sent):
+    from datetime import date
+
+    from routers import weed_sightings
+
+    monkeypatch.setattr(weed_sightings, "local_today", lambda: date(2026, 12, 26))
+    bound = []
+    execute = field_observation_db.execute
+
+    async def recording(sql, params=()):
+        if sql.startswith("INSERT INTO weed_sightings"):
+            bound.append(params[5])
+        return await execute(sql, params)
+
+    monkeypatch.setattr(field_observation_db, "execute", recording)
+    res = await client.post("/api/weed-sightings", headers=auth_header,
+                            json={"weed_id": 1, "map_id": 7, "map_x": 1, "map_y": 2, **sent})
+    assert res.status_code == 201
+    assert bound == [date(2026, 12, 26)]
+    assert res.json()["sighted_at"] == "2026-12-26"
+
+
+def test_a_date_from_postgres_becomes_text():
+    from datetime import date
+
+    from routers.weed_sightings import _build_sighting
+
+    row = _Row(id=1, weed_id=1, weed_name="x", weed_slug="x", latin_name="x", map_id=1,
+               map_x=1.0, map_y=2.0, sighted_at=date(2026, 12, 26))
+    assert _build_sighting(row).sighted_at == "2026-12-26"

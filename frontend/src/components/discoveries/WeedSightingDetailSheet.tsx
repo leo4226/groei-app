@@ -20,10 +20,10 @@ const REMOVAL_DIFFICULTY_COLORS: Record<string, string> = {
   hard: '#ef4444',
 }
 
-function formatDateTime(iso: string, locale: string): string {
+function formatDate(iso: string, locale: string): string {
   const d = new Date(iso)
   if (isNaN(d.getTime())) return iso
-  return `${d.toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' })} · ${d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}`
+  return d.toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -128,7 +128,7 @@ export function WeedSightingDetailSheet({ sighting, onClose, onDelete, onNavigat
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 14 }}>
               <Glyph name="calendar" size={16} style={{ color: 'var(--color-text-muted)' }} />
               <span style={{ color: 'var(--color-text-muted)', minWidth: 90 }}>{s.sightedOn}</span>
-              <span style={{ color: 'var(--color-text)' }}>{formatDateTime(display.sighted_at, t.locale)}</span>
+              <span style={{ color: 'var(--color-text)' }}>{formatDate(display.sighted_at, t.locale)}</span>
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 14 }}>

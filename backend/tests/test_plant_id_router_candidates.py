@@ -181,3 +181,38 @@ async def test_bioclip_identify_does_not_await_lazy_species_enrichment(monkeypat
     # Calling the enrichment pipeline here is the source of the multi-minute wait.
     assert result.candidates[0].common_names_en == []
     enrich.assert_not_awaited()
+
+
+def _worker_answering(matches):
+    class _Response:
+        status_code = 200
+
+        def json(self):
+            return {"matches": [{"species_id": s, "confidence": c} for s, c in matches]}
+
+    class _Client(_FakeWorkerClient):
+        async def post(self, *args, **kwargs):
+            return _Response()
+
+    return _Client
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("names", "expected", "count"), [
+    # One hybrid under two spellings is one answer, not two rivals.
+    ({7: "Rosa × floribunda", 8: "Rosa floribunda"}, "high", 1),
+    ({7: "Rosa canina", 8: "Rosa rugosa"}, "medium", 2),
+    # The worker knows a species that has since left the catalog.
+    ({}, "no_match", 0),
+])
+async def test_confidence_follows_the_candidates_people_see(monkeypatch, names, expected, count):
+    class _Db:
+        async def execute_fetchall(self, sql, params=()):
+            if "FROM plant_species" in sql and params[0] in names:
+                return [{"latin_name": names[params[0]], "common_name_nl": "Roos", "common_name_en": "Rose"}]
+            return []
+
+    monkeypatch.setattr("routers.plant_id._BIOCLIP_WORKER_URL", "https://worker.test")
+    monkeypatch.setattr("httpx.AsyncClient", _worker_answering([(7, 0.40), (8, 0.39)]))
+    result = await _bioclip_identify([b"jpeg"], _Db(), lang="nl")
+    assert (result.confidence, len(result.candidates)) == (expected, count)

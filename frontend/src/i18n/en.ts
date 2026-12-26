@@ -1432,6 +1432,9 @@ export const en: Translations = {
       capture: 'Capture',
       cancel: 'Cancel',
       noAccess: 'No camera access',
+      choosePhoto: 'Choose a photo',
+      readingPhoto: 'Loading photo…',
+      unreadablePhoto: 'This photo can\'t be read. Choose another one.',
       hint: 'One leaf or flower close-up, in good light',
       hintDismiss: 'Dismiss tip',
       retakeTipNoMatch: 'Move closer — fill the frame with a single leaf or flower',
@@ -2129,6 +2132,8 @@ export const en: Translations = {
       confirm: 'Save to field journal',
       cancel: 'Cancel',
       saved: 'Saved!',
+      saveFailed: 'Saving failed. Try again.',
+      noMaps: 'You don\'t have an outdoor map to put this on yet.',
     },
     errorService: 'Could not reach the identification service.',
     sightingsList: {
