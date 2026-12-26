@@ -39,6 +39,11 @@ async def atlas_db(seeded_db):
         " id TEXT PRIMARY KEY, map_id INTEGER NOT NULL, name TEXT NOT NULL,"
         " zone_type TEXT NOT NULL, polygon TEXT NOT NULL, soil_note TEXT)"
     )
+    await seeded_db.execute(
+        "CREATE TABLE IF NOT EXISTS objects ("
+        " id INTEGER PRIMARY KEY, name TEXT, map_id INTEGER, map_x REAL, map_y REAL,"
+        " is_active INTEGER DEFAULT 1)"
+    )
     for col in (
         "slug TEXT",
         "svg_file TEXT",
@@ -261,3 +266,66 @@ async def test_toggle_public_controls_visibility(atlas_db, client, auth_header):
     assert resp.status_code == 200
     assert resp.json()["is_public"] is False
     assert "garden" not in await _public_slugs(client)
+
+
+@pytest.mark.asyncio
+async def test_detail_keeps_the_trace_image_and_notes_private(atlas_db, client):
+    await _seed_map(atlas_db, map_id=1, name="Garden", slug="garden", is_public=1)
+    await atlas_db.execute("UPDATE maps SET canvas_data = ? WHERE id = 1", (json.dumps({
+        "scale_px_per_m": 46, "canvas_w": 680, "canvas_h": 680, "mapType": "outdoor",
+        "zones": [{"id": "z1", "type": "soil", "shape": "rect", "x": 1, "y": 2, "width": 3,
+                   "height": 4, "label": "Border", "soil_note": "secret-note"}],
+        "wallElements": [],
+        "shadowCasters": [{"id": "c", "label": "secret-neighbour"}],
+        "underlay": {"url": "https://cdn.example/secret-aerial.jpg"},
+        "addedLater": "secret-new",
+    }),))
+    await atlas_db.commit()
+
+    resp = await client.get("/api/atlas/gardens/garden")
+
+    assert "secret" not in resp.text
+    canvas = json.loads(resp.json()["canvas_data"])
+    assert canvas["zones"] == [{"id": "z1", "type": "soil", "shape": "rect", "x": 1, "y": 2,
+                                "width": 3, "height": 4, "label": "Border"}]
+    assert (canvas["scale_px_per_m"], canvas["canvas_w"]) == (46, 680)
+
+
+@pytest.mark.asyncio
+async def test_unreadable_drawing_does_not_break_or_leak(atlas_db, client):
+    await _seed_map(atlas_db, map_id=1, name="Garden", slug="garden", is_public=1)
+    await atlas_db.execute("UPDATE maps SET canvas_data = '{secret' WHERE id = 1")
+    await atlas_db.commit()
+    resp = await client.get("/api/atlas/gardens/garden")
+    assert resp.status_code == 200
+    assert resp.json()["canvas_data"] is None
+
+
+@pytest.mark.asyncio
+async def test_potted_plants_stand_at_their_pot_and_counts_agree(atlas_db, client):
+    await _seed_map(atlas_db, map_id=1, name="Garden", slug="garden", is_public=1)
+    await _seed_species(atlas_db, species_id=1)
+    await atlas_db.execute("INSERT INTO objects (id, name, map_id, map_x, map_y) VALUES (5, 'Pot', 1, 70, 80)")
+    await _seed_plant(atlas_db, plant_id=1, map_id=1, species_id=1, name="In the ground")
+    await _seed_plant(atlas_db, plant_id=2, map_id=1, species_id=1, name="Potted", map_x=None, map_y=None)
+    await _seed_plant(atlas_db, plant_id=3, map_id=1, species_id=1, name="Not placed", map_x=None, map_y=None)
+    await atlas_db.execute("UPDATE plants SET container_id = 5 WHERE id = 2")
+    await atlas_db.commit()
+
+    detail = (await client.get("/api/atlas/gardens/garden")).json()
+    listed = (await client.get("/api/atlas/gardens")).json()[0]
+
+    assert [(p["name"], p["map_x"], p["map_y"]) for p in detail["plants"]] == [
+        ("In the ground", 100, 120), ("Potted", 70, 80),
+    ]
+    assert detail["plant_count"] == listed["plant_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_newest_first_copes_with_a_missing_date(atlas_db, client):
+    for map_id, slug, created in ((1, "old", "2026-01-01"), (2, "none", None), (3, "new", "2026-06-01")):
+        await _seed_map(atlas_db, map_id=map_id, name=slug, slug=slug, is_public=1)
+        await atlas_db.execute("UPDATE maps SET created_at = ? WHERE id = ?", (created, map_id))
+    await atlas_db.commit()
+    gardens = (await client.get("/api/atlas/gardens?sort=newest")).json()
+    assert [g["slug"] for g in gardens] == ["new", "old", "none"]

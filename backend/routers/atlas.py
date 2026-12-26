@@ -9,6 +9,9 @@ contract (docs/plans/2026-05-27-public-gardens-and-biodiversity.md):
 - Only maps with ``is_public = TRUE`` appear — explicit opt-in, default off.
 - No account/household PII and no exact GPS: lat/lon are rounded to 2
   decimals (~1.1 km, city level) before leaving the server.
+- The drawing goes through ``_public_canvas``: only what the read-only map
+  draws. The trace-over image (often an aerial photo of the house) and the
+  gardener's notes never leave the server.
 - Map photos stay private unless the owner also opted into ``photos_public``.
 
 The token-share pattern (share.py) is NOT reused here: the atlas is a browse
@@ -46,6 +49,43 @@ def _round_gps(value: float | None) -> float | None:
 
 def _streek_names() -> dict[str, str]:
     return {s["slug"]: s["name"] for s in all_streken()}
+
+
+# Allowlists, so something added to the editor later stays private until
+# someone decides it may be shown.
+_CANVAS_KEYS = ("wallElements", "scale_px_per_m", "canvas_w", "canvas_h", "mapType")
+_ZONE_KEYS = (
+    "id", "type", "shape", "x", "y", "width", "height", "label", "wallThickness",
+    "roomHeightM", "cornerCut", "fenceMaterial", "fenceHeightM",
+    "structureHeightM", "raisedBedHeightM",
+)
+
+
+def _public_canvas(raw: str | None) -> str | None:
+    """The owner's drawing without the parts that are only theirs."""
+    try:
+        canvas = json.loads(raw) if raw else None
+    except ValueError:
+        return None
+    if not isinstance(canvas, dict):
+        return None
+    public = {key: canvas[key] for key in _CANVAS_KEYS if key in canvas}
+    public["zones"] = [
+        {key: zone[key] for key in _ZONE_KEYS if key in zone}
+        for zone in canvas.get("zones") or []
+        if isinstance(zone, dict)
+    ]
+    return json.dumps(public)
+
+
+# A plant shows where it stands: its own spot, or the pot it is in.
+_PLACED_PLANTS = (
+    "FROM plants p "
+    "LEFT JOIN objects o ON o.id = p.container_id AND o.map_id = p.map_id AND o.is_active = 1 "
+    "LEFT JOIN plant_species s ON s.id = p.species_id "
+    "WHERE p.is_active = TRUE "
+    "  AND COALESCE(p.map_x, o.map_x) IS NOT NULL AND COALESCE(p.map_y, o.map_y) IS NOT NULL "
+)
 
 
 def _coerce_months(raw) -> list[int]:
@@ -88,8 +128,8 @@ async def _plant_counts_for_maps(db, map_ids: list[int]) -> dict[int, int]:
         return {}
     placeholders = ",".join("?" for _ in map_ids)
     rows = await db.execute_fetchall(
-        f"SELECT map_id, COUNT(*) AS c FROM plants "
-        f"WHERE is_active = TRUE AND map_id IN ({placeholders}) GROUP BY map_id",
+        f"SELECT p.map_id, COUNT(*) AS c {_PLACED_PLANTS}"
+        f"AND p.map_id IN ({placeholders}) GROUP BY p.map_id",
         tuple(map_ids),
     )
     return {r["map_id"]: int(r["c"]) for r in rows}
@@ -139,18 +179,18 @@ async def list_public_gardens(
     for m in maps:
         if month is not None and month not in flower_months.get(m["id"], []):
             continue
+        # Cheap filters first: the score below takes several queries per garden.
+        if city_query:
+            city_name = m.get("place_name") or streek_names.get(m.get("streek_slug") or "") or ""
+            if city_query not in f"{city_name} {m['name']}".lower():
+                continue
         summary = await _summary_for(db, m, streek_names)
         summary.plant_count = plant_counts.get(m["id"], 0)
         summary.flower_months = flower_months.get(m["id"], [])
         if min_score is not None and (summary.biodiversity_score or 0) < min_score:
             continue
-        if city_query:
-            haystack = " ".join(
-                x for x in (summary.city or "", summary.name or "") if x
-            ).lower()
-            if city_query not in haystack:
-                continue
-        pairs.append((summary, m.get("created_at") or ""))
+        # As text: a missing date must not be compared with a real one.
+        pairs.append((summary, str(m.get("created_at") or "")))
 
     if sort == "name":
         pairs.sort(key=lambda p: p[0].name.lower())
@@ -183,14 +223,12 @@ async def get_public_garden(slug: str, db=Depends(db_dep)):
         (m["id"],),
     )
     plant_rows = await db.execute_fetchall(
-        "SELECT p.id, p.name, p.map_x, p.map_y, p.display_radius_cm, "
+        "SELECT p.id, p.name, COALESCE(p.map_x, o.map_x) AS map_x, "
+        "       COALESCE(p.map_y, o.map_y) AS map_y, p.display_radius_cm, "
         "       p.plant_type, p.icon_key, p.photo_path, "
         "       s.latin_name, s.common_name_nl AS species_common_name_nl, "
         "       s.common_name_en AS species_common_name_en "
-        "FROM plants p LEFT JOIN plant_species s ON s.id = p.species_id "
-        "WHERE p.map_id = ? AND p.is_active = TRUE "
-        "  AND p.map_x IS NOT NULL AND p.map_y IS NOT NULL "
-        "ORDER BY p.id",
+        f"{_PLACED_PLANTS} AND p.map_id = ? ORDER BY p.id",
         (m["id"],),
     )
 
@@ -202,7 +240,7 @@ async def get_public_garden(slug: str, db=Depends(db_dep)):
     return PublicGardenDetail(
         **summary.model_dump(),
         viewbox=m["viewbox"],
-        canvas_data=m.get("canvas_data"),
+        canvas_data=_public_canvas(m.get("canvas_data")),
         zones=[PublicZoneOut(**dict(r)) for r in zone_rows],
         ground_zones=[PublicGroundZoneOut(**dict(r)) for r in ground_rows],
         plants=[
