@@ -51,6 +51,37 @@ async def test_a_resent_action_gets_the_first_answer(client, care_db, auth_heade
     assert await _logs(care_db) == 1
 
 
+class _AdapterLikeDb:
+    """Production's DbAdapter returns itself as the cursor, so every statement
+    overwrites `lastrowid`. SQLite cursors each keep their own."""
+
+    def __init__(self, db):
+        self._db, self.lastrowid = db, None
+
+    def __getattr__(self, name):
+        return getattr(self._db, name)
+
+    async def execute(self, sql, params=()):
+        cursor = await self._db.execute(sql, params)
+        self.lastrowid = cursor.lastrowid if sql.lstrip().startswith("INSERT") else None
+        self.fetchone = cursor.fetchone
+        return self
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["done", "skip"])
+async def test_a_resent_action_is_recognised_with_productions_cursor(care_db, action):
+    from models import CareAction
+    from routers import care
+
+    send = {"done": care.mark_care_done, "skip": care.skip_care}[action]
+    account = {"account_id": 1, "household_id": 1}
+    for _ in range(2):
+        await send(CareAction(plant_id=1, care_type="water"), db=_AdapterLikeDb(care_db), account=account)
+
+    assert await _logs(care_db) == 1
+
+
 @pytest.mark.asyncio
 async def test_care_after_an_undo_or_a_minute_later_is_new(client, care_db, auth_header, monkeypatch):
     first = (await _send(client, auth_header)).json()

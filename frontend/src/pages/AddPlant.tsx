@@ -172,7 +172,7 @@ export default function AddPlant() {
   const [pickedPos, setPickedPos] = useState<MapPos | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
   /** Set once the plant exists, so trying again only sends the photo. */
-  const createdPlantId = useRef<number | null>(null)
+  const [createdPlantId, setCreatedPlantId] = useState<number | null>(null)
 
   // Auto-select the most logical map: the one the user came from, else the
   // last map they visited (BottomNav/MapPage keep lastMapSlug in sync). Only
@@ -387,6 +387,7 @@ export default function AddPlant() {
 
     setSubmitting(true)
     setSubmitError(null)
+    let plantId = createdPlantId
     try {
       // Use the actual map the user selected in the ZonePicker, not a fuzzy match on area
       const placedMap = selectedZoneId ? maps.find(m => String(m.id) === selectedZoneId) : undefined
@@ -396,7 +397,7 @@ export default function AddPlant() {
         ? (pickedPos ?? randomMapPos(placedMap.viewbox))
         : undefined
 
-      if (createdPlantId.current === null) createdPlantId.current = (await addPlant(buildCreatePayload({
+      if (plantId === null) plantId = (await addPlant(buildCreatePayload({
         name,
         species,
         locationId,
@@ -423,10 +424,11 @@ export default function AddPlant() {
         acquiredFrom: locationText,
         careSchedules: [],
       }))).id
+      setCreatedPlantId(plantId)
 
       if (photoFile) {
         const compressed = await compressImage(photoFile)
-        await uploadPhoto(createdPlantId.current, new File([compressed], 'photo.jpg', { type: 'image/jpeg' }))
+        await uploadPhoto(plantId, new File([compressed], 'photo.jpg', { type: 'image/jpeg' }))
       }
 
       // Only leave the form once the plant actually exists. On failure the user
@@ -439,7 +441,7 @@ export default function AddPlant() {
       console.error('AddPlant: add failed', e)
       const status = (e as { status?: number }).status
       setSubmitError(
-        createdPlantId.current !== null ? t.addPlant.errorPhoto
+        plantId !== null ? t.addPlant.errorPhoto
           : status === 422 ? t.addPlant.errorInvalid
           : status === 401 || status === 403 ? t.addPlant.errorAuth
           : status && status >= 500 ? t.addPlant.errorServer
@@ -767,6 +769,9 @@ export default function AddPlant() {
           />
         </label>
 
+        {/* Once the plant is saved only its photo can still be sent, so nothing
+            else may look editable: a change here would not be stored. */}
+        <fieldset disabled={createdPlantId !== null} className="space-y-5 min-w-0 disabled:opacity-60">
         {/* ——— § I · Identity Card ——— */}
         <Card
           eyebrow={t.addPlant.secIdentity}
@@ -1019,6 +1024,8 @@ export default function AddPlant() {
             }} />
           </div>
         )}
+
+        </fieldset>
 
         {/* Submit error — the form stays put and keeps everything typed. */}
         {submitError && (

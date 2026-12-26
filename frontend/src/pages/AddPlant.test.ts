@@ -147,6 +147,9 @@ describe('AddPlant — capability rendering', () => {
     await submit()
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('Your plant is saved')
     expect(mocks.navigate).not.toHaveBeenCalled()
+    // Edits would not be stored any more; another photo still can be.
+    expect(container.querySelector('input[type="text"]')?.matches(':disabled')).toBe(true)
+    expect(input.matches(':disabled')).toBe(false)
     await submit()
 
     expect(mocks.addPlant).toHaveBeenCalledTimes(1)

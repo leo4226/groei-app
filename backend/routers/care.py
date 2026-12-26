@@ -256,12 +256,15 @@ async def skip_care(action: CareAction, db = Depends(db_dep),
                VALUES (?, ?, ?, ?, ?, TRUE)""",
             (action.plant_id, action.care_type, user_id, datetime.now(), action.notes),
         )
+        # Read now: on Postgres the adapter is its own cursor, so the next
+        # statement clears `lastrowid`.
+        care_log_id = cursor.lastrowid
         await db.execute(
             "UPDATE care_schedules SET next_due = ? WHERE id = ?",
             (next_due, schedule["id"]),
         )
         response = {"ok": True, "next_due": str(next_due)}
-        remember_care_action(key, cursor.lastrowid, next_due, response)
+        remember_care_action(key, care_log_id, next_due, response)
     return response
 
 
