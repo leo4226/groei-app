@@ -52,11 +52,22 @@ export function canRequestDraft(report: string): boolean {
   return report.trim().length >= MIN_REPORT_LENGTH
 }
 
-/** Strip the chat down to what the report needs: plain role/content pairs,
+/** Keep the button on screen: a spot saved in landscape, or in a larger
+ * window, can lie outside this one. */
+export function clampToWindow(
+  pos: { x: number; y: number },
+  size: number,
+  view: { width: number; height: number },
+): { x: number; y: number } {
+  const within = (v: number, max: number) => Math.max(8, Math.min(v, max - size - 8))
+  return { x: within(pos.x, view.width), y: within(pos.y, view.height) }
+}
+
+/** Strip the chat down to what gets sent along: plain role/content pairs,
  * no attached suggested-actions, no UI-only placeholder turns. */
-export function feedbackChatContext(messages: ChatMessage[]): ChatMessage[] {
+export function plainChat(messages: ChatMessage[]): ChatMessage[] {
   return messages
-    .filter((m) => m.content.trim().length > 0)
+    .filter((m) => m.content.trim().length > 0 && !m.failed)
     .map(({ role, content }) => ({ role, content }))
 }
 

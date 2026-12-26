@@ -2127,7 +2127,7 @@ export type Translations = {
     askStekkie: string
     subtitle: (name: string) => string
     disclaimer: string
-    bubbles: string[]
+    bubbles: Record<'map' | 'plants' | 'calendar' | 'settings' | 'editor', string[]>
     tips: {
       dashboard: string
       plants: string
@@ -2143,6 +2143,7 @@ export type Translations = {
       send: string
       thinking: string
       error: string
+      tooMany: string
       unavailable: string
       empty: string
       example: string
@@ -2159,7 +2160,9 @@ export type Translations = {
       header: string
       prompt: string
       placeholder: string
-      chatAttached: string
+      attachChat: string
+      publicNote: string
+      publicChatNote: string
       next: string
       drafting: string
       previewTitle: string

@@ -1,10 +1,10 @@
-import { getToken } from './auth'
-
-const BASE = import.meta.env.VITE_API_BASE_URL ?? '/api'
+import { apiRequest } from './client'
 
 export interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
+  /** Never answered (or the notice saying so): shown, but not part of the talk. */
+  failed?: boolean
 }
 
 export interface PageContext {
@@ -21,21 +21,6 @@ export interface PageContext {
   light_bucket?: 'full' | 'part' | 'bright_shade' | 'deep_shade'
   direct_sun_hours?: number
   sky_view_factor?: number
-}
-
-/**
- * Thrown when the /chat request gets a non-OK HTTP response. Carries the
- * status so callers can distinguish a worker-offline failure (the backend
- * proxy returns 502/503/504 when the Stekkie worker is unreachable or times
- * out) from a generic error.
- */
-export class ChatRequestError extends Error {
-  status: number
-  constructor(status: number) {
-    super(`Chat error: ${status}`)
-    this.name = 'ChatRequestError'
-    this.status = status
-  }
 }
 
 // See issue #410. The backend already validated this against the caller's
@@ -70,23 +55,15 @@ export async function sendChatMessage(
   pageContext?: PageContext,
   options?: { activeUserId?: number | null; language?: 'nl' | 'en' },
 ): Promise<ChatReply> {
-  const token = getToken()
-  const resp = await fetch(`${BASE}/chat`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: JSON.stringify({
+  const data = await apiRequest<{ response: string; suggested_action?: StekkieAction | null }>('POST', '/chat', {
+    body: {
       message,
       history: history.map(({ role, content }) => ({ role, content })),
       page_context: pageContext ?? null,
       active_user_id: options?.activeUserId ?? null,
       language: options?.language ?? null,
-    }),
+    },
   })
-  if (!resp.ok) throw new ChatRequestError(resp.status)
-  const data = await resp.json()
   return { response: data.response, suggestedAction: data.suggested_action ?? null }
 }
 
@@ -139,20 +116,6 @@ function feedbackPayload(
   }
 }
 
-async function postFeedback<T>(path: string, body: unknown): Promise<T> {
-  const token = getToken()
-  const resp = await fetch(`${BASE}${path}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: JSON.stringify(body),
-  })
-  if (!resp.ok) throw new ChatRequestError(resp.status)
-  return resp.json()
-}
-
 /** Ask the backend to turn a free-text report into a titled, classified issue
  * draft. Side-effect free — nothing is filed until submitFeedback(). */
 export async function draftFeedback(
@@ -160,10 +123,9 @@ export async function draftFeedback(
   conversation: ChatMessage[] = [],
   device?: BugReportDeviceInfo,
 ): Promise<FeedbackDraft> {
-  return postFeedback<FeedbackDraft>(
-    '/bug-report/draft',
-    feedbackPayload(report, conversation, device),
-  )
+  return apiRequest<FeedbackDraft>('POST', '/bug-report/draft', {
+    body: feedbackPayload(report, conversation, device),
+  })
 }
 
 /** File the confirmed draft as a GitHub issue. The server re-derives labels
@@ -174,7 +136,7 @@ export async function submitFeedback(
   conversation: ChatMessage[] = [],
   device?: BugReportDeviceInfo,
 ): Promise<BugReportResponse> {
-  return postFeedback<BugReportResponse>('/bug-report', {
+  return apiRequest<BugReportResponse>('POST', '/bug-report', { body: {
     ...feedbackPayload(report, conversation, device),
     kind: draft.kind,
     title: draft.title,
@@ -183,5 +145,5 @@ export async function submitFeedback(
     // So the filed issue says who actually wrote the text — the preview
     // already told the user whether the AI was available.
     composed_by: draft.composed_by,
-  })
+  } })
 }

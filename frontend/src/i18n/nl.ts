@@ -2172,12 +2172,31 @@ export const nl: Translations = {
     askStekkie: 'Vraag Stekkie',
     subtitle: (name: string) => `${name}s persoonlijke plantenhulp`,
     disclaimer: 'Stekkie kan fouten maken — check belangrijke dingen even zelf.',
-    bubbles: [
-      'Wil je hulp bij het kiezen van een nieuwe plant? Vraag het me!',
-      'Benieuwd naar de verzorging van een plant?',
-      'Hulp nodig om je planten gelukkig te houden? Ik help graag!',
-      'Problemen met een plant? Vraag het Stekkie!',
-    ],
+    bubbles: {
+      map: [
+        'Hulp nodig met je kaart? Vraag het mij!',
+        'Iets onduidelijk over je planten? Tik op mij.',
+        'Meer weten over een plant op je kaart?',
+      ],
+      plants: [
+        'Hulp nodig bij het kiezen van een nieuwe plant?',
+        'Benieuwd wat een plant nodig heeft?',
+        'Gaat het niet goed met een plant? Vraag Stekkie!',
+      ],
+      calendar: [
+        'Weten wat er deze week op de planning staat?',
+        'Vraag me naar verzorgingstips voor deze maand!',
+        'Iets onduidelijk in de kalender? Ik leg het uit.',
+      ],
+      settings: [
+        'Iets aanpassen? Ik kan uitleggen wat alles doet.',
+        'Vragen over je account of huishouden? Kom maar op.',
+      ],
+      editor: [
+        'Hoe werkt de editor ook alweer? Vraag het mij!',
+        'Muren verschuiven? Ik leg alles over de editor uit.',
+      ],
+    },
     tips: {
       dashboard: 'Kijk je nou naar een leeg scherm? Wat een verrassing.',
       plants: 'Wist je dat je planten kunt toevoegen via de + knop? Of wil je dat ik het voordoe?',
@@ -2193,6 +2212,7 @@ export const nl: Translations = {
       send: 'Verstuur',
       thinking: 'Stekkie denkt na…',
       error: 'Er ging iets mis. Probeer het opnieuw.',
+      tooMany: 'Je hebt net veel vragen gesteld. Probeer het over een tijdje opnieuw.',
       unavailable: 'Chatbot is offline. Probeer later opnieuw.',
       empty: 'Stel een vraag over Floreren.',
       example: 'Bijv: "Hoe voeg ik een plant toe?"',
@@ -2208,7 +2228,9 @@ export const nl: Translations = {
       header: 'Bug of idee melden',
       prompt: 'Wat is er aan de hand?',
       placeholder: 'Bijv: "de waterknop doet niks" of "ik wil de kalender per week zien"',
-      chatAttached: 'Ik stuur ons gesprek mee als context.',
+      attachChat: 'Stuur ons gesprek mee. Het komt dan ook openbaar te staan.',
+      publicNote: 'Je melding komt openbaar op GitHub te staan, zonder je naam.',
+      publicChatNote: 'Ons gesprek staat er ook bij.',
       next: 'Volgende',
       drafting: 'Stekkie schrijft het op…',
       previewTitle: 'Klopt dit?',

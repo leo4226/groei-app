@@ -1,11 +1,12 @@
 import { useState, useEffect, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useFloreren } from '../store/useFloreren'
+import { useCapabilities } from '../hooks/useCapabilities'
 import { useT } from '../context/LanguageContext'
 import LeonAvatar from './LeonAvatar'
 import Glyph from './ui/Glyph'
 import {
-  sendChatMessage, draftFeedback, submitFeedback, ChatRequestError,
+  sendChatMessage, draftFeedback, submitFeedback,
   type ChatMessage, type PageContext, type StekkieAction,
   type FeedbackDraft, type FeedbackKind,
 } from '../api/chat'
@@ -13,14 +14,15 @@ import { renderChatText } from '../utils/chatMarkdown'
 import {
   getAssistantPanelConfig,
   canRequestDraft,
-  feedbackChatContext,
+  clampToWindow,
+  plainChat,
   careCompletionArgs,
   resolveNavigateHref,
   type AssistantSheetState,
   type FeedbackStep,
 } from './helpAssistantModel'
 
-type PageKey = 'calendar' | 'settings' | 'editor' | 'map' | 'plants' | 'identify'
+type PageKey = 'calendar' | 'settings' | 'editor' | 'map' | 'plants'
 
 const STORAGE_KEY_POS = 'floreren_stekkie_pos'
 const DISMISS_KEY = 'floreren_help_dismissed'
@@ -54,7 +56,6 @@ function detectPage(pathname: string): PageKey | null {
   if (pathname.startsWith('/settings')) return 'settings'
   if (pathname.startsWith('/map/')) return 'map'
   if (pathname.startsWith('/plants')) return 'plants'
-  if (pathname.startsWith('/identify')) return 'identify'
   if (pathname.startsWith('/log')) return 'plants'
   return null
 }
@@ -72,45 +73,6 @@ interface DisplayMessage extends ChatMessage {
 }
 
 type ActionPhase = 'confirm' | 'loading' | 'done' | 'error'
-
-function randomBubble(pageKey: PageKey, name: string): string {
-  const bubbles: Record<PageKey, string[]> = {
-    calendar: [
-      `Want to know what's on the schedule this week?`,
-      `Ask me about care tips for this month!`,
-      `Something unclear in the calendar? I'll explain.`,
-    ],
-    settings: [
-      `Want to change something? I can explain what everything does.`,
-      `Stuck on something? Happy to help!`,
-      `Questions about your account or household? Ask away.`,
-    ],
-    editor: [
-      `How does the editor work again? Ask me!`,
-      `Moving walls? I'll explain everything about the editor.`,
-      `Stuck with your layout? I can help, ${name}.`,
-    ],
-    map: [
-      `Need help with your garden map? Ask me!`,
-      `Tap me if something's unclear about your plants!`,
-      `Questions about a plant's position? I'm here!`,
-      `${name}, want to know more about a plant on your map?`,
-    ],
-    plants: [
-      `Want help picking a new plant? Ask me!`,
-      `Curious about a plant's care needs?`,
-      `Need tips on keeping your plants happy? I can help!`,
-      `Having trouble with a plant? Ask Stekkie!`,
-    ],
-    identify: [
-      `Found a mystery plant? Let's figure it out together!`,
-      `Upload a photo and I'll help identify it!`,
-      `Not sure what plant this is? I can help!`,
-    ],
-  }
-  const texts = bubbles[pageKey]
-  return texts[Math.floor(Math.random() * texts.length)]
-}
 
 function getDefaultPos(buttonSize: number): { x: number; y: number } {
   return {
@@ -164,6 +126,8 @@ export default function HelpAssistant() {
     url?: string
     kind?: FeedbackKind
   } | null>(null)
+  // Reports are public, so the chat only goes along when the person says so.
+  const [shareChat, setShareChat] = useState(false)
   const [feedbackError, setFeedbackError] = useState<string | null>(null)
 
   // Bubble throttle: set true once user opens chat — no more proactive bubbles
@@ -205,7 +169,15 @@ export default function HelpAssistant() {
   }, [])
 
   const buttonSize = isMobile ? BTN_SIZE_MOBILE : BTN_SIZE_DESKTOP
-  const pos = buttonPos ?? getDefaultPos(buttonSize)
+  const [view, setView] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }))
+  useEffect(() => {
+    const onResize = () => setView({ width: window.innerWidth, height: window.innerHeight })
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+  const pos = clampToWindow(buttonPos ?? getDefaultPos(buttonSize), buttonSize, view)
+  // The bubble goes on the side that has room for it.
+  const bubbleOnRight = pos.x < view.width / 2
 
   const users = useFloreren((s) => s.users)
   const activeUserId = useFloreren((s) => s.activeUserId)
@@ -217,6 +189,8 @@ export default function HelpAssistant() {
 
   const pageKey = detectPage(location.pathname)
   const panelConfig = getAssistantPanelConfig({ isMobile, sheetState })
+  const { canEdit } = useCapabilities()
+  const sharedChat = shareChat ? plainChat(messages) : []
   const canSubmitReport = canRequestDraft(reportText)
 
   // ---------- bubble cycle ----------
@@ -233,7 +207,8 @@ export default function HelpAssistant() {
     shownPagesRef.current.add(pageKey)
 
     const delayTimer = setTimeout(() => {
-      setBubble(randomBubble(pageKey, userName))
+      const texts = t.help.bubbles[pageKey]
+      setBubble(texts[Math.floor(Math.random() * texts.length)])
       setBubbleVisible(true)
       bubbleTimerRef.current = setTimeout(() => setBubbleVisible(false), 4000)
     }, 5000)
@@ -242,7 +217,7 @@ export default function HelpAssistant() {
       clearTimeout(delayTimer)
       if (bubbleTimerRef.current) clearTimeout(bubbleTimerRef.current)
     }
-  }, [pageKey, open, dismissed, userName])
+  }, [pageKey, open, dismissed, t])
 
   // ---------- auto-scroll chat ----------
   useEffect(() => {
@@ -251,6 +226,8 @@ export default function HelpAssistant() {
 
   if (!pageKey) return null
   if (dismissed) return null
+  // Every question changes or costs something, so the server refuses viewers.
+  if (!canEdit) return null
 
   // ---------- helpers ----------
   async function handleSend() {
@@ -272,7 +249,7 @@ export default function HelpAssistant() {
       }
       const routePlantId = extractPlantIdFromRoute(location.pathname)
       if (routePlantId !== undefined) pageContext.plant_id = routePlantId
-      const { response, suggestedAction } = await sendChatMessage(userMsg, messages, pageContext, {
+      const { response, suggestedAction } = await sendChatMessage(userMsg, plainChat(messages).slice(-12), pageContext, {
         activeUserId,
         language: activeUser?.language,
       })
@@ -283,11 +260,19 @@ export default function HelpAssistant() {
       // (502 Bad Gateway, 503, 504 Gateway Timeout). Anything else is generic.
       const isOffline =
         err instanceof TypeError ||
-        (err instanceof ChatRequestError && [502, 503, 504].includes(err.status))
-      setMessages(prev => [...prev, {
-        role: 'assistant',
-        content: isOffline ? t.help.chat.unavailable : t.help.chat.error,
-      }])
+        [502, 503, 504].includes((err as { status?: number }).status ?? 0)
+      const tooMany = (err as { status?: number }).status === 429
+      setMessages(prev => [
+        // The question goes back in the box, ready to send again.
+        ...prev.slice(0, -1),
+        { role: 'user', content: userMsg, failed: true },
+        {
+          role: 'assistant',
+          failed: true,
+          content: tooMany ? t.help.chat.tooMany : isOffline ? t.help.chat.unavailable : t.help.chat.error,
+        },
+      ])
+      setInput(current => current || userMsg)
     } finally {
       setLoading(false)
     }
@@ -343,6 +328,7 @@ export default function HelpAssistant() {
     setFeedbackMode(true)
     setFeedbackStep('compose')
     setReportText('')
+    setShareChat(false)
     setDraft(null)
     setSubmitResult(null)
     setFeedbackError(null)
@@ -369,7 +355,7 @@ export default function HelpAssistant() {
     setSubmitting(true)
     setFeedbackError(null)
     try {
-      const composed = await draftFeedback(reportText, feedbackChatContext(messages))
+      const composed = await draftFeedback(reportText, sharedChat)
       setDraft(composed)
       setFeedbackStep('preview')
     } catch {
@@ -384,7 +370,7 @@ export default function HelpAssistant() {
     setSubmitting(true)
     setFeedbackError(null)
     try {
-      const result = await submitFeedback(reportText, draft, feedbackChatContext(messages))
+      const result = await submitFeedback(reportText, draft, sharedChat)
       setSubmitResult({
         ok: true,
         url: result.issue_url ?? undefined,
@@ -456,8 +442,8 @@ export default function HelpAssistant() {
         <div
           style={{
             position: 'fixed',
-            right: typeof window !== 'undefined' ? window.innerWidth - pos.x + 10 : undefined,
-            top: typeof window !== 'undefined' ? pos.y + buttonSize / 2 : undefined,
+            ...(bubbleOnRight ? { left: pos.x + buttonSize + 10 } : { right: view.width - pos.x + 10 }),
+            top: pos.y + buttonSize / 2,
             transform: 'translateY(-50%)',
             zIndex: 100,
             animation: 'slide-up 0.25s ease-out',
@@ -482,7 +468,10 @@ export default function HelpAssistant() {
             {!isMobile && (
               <div
                 style={{
-                  position: 'absolute', right: -6, top: '50%', transform: 'translateY(-50%) rotate(-45deg)',
+                  position: 'absolute', top: '50%',
+                  ...(bubbleOnRight
+                    ? { left: -7, transform: 'translateY(-50%) rotate(-135deg)' }
+                    : { right: -7, transform: 'translateY(-50%) rotate(45deg)' }),
                   width: 12, height: 12,
                   background: 'var(--color-surface)',
                   borderRight: '1px solid var(--color-border)',
@@ -601,9 +590,15 @@ export default function HelpAssistant() {
                       asks the question and the textarea below answers it. */}
                   {feedbackStep === 'compose' && messages.length > 0 && (
                     <div className="rounded-2xl bg-bg border border-border-soft p-3">
-                      <p className="text-xs text-text-muted leading-relaxed">
-                        {t.help.feedback.chatAttached}
-                      </p>
+                      <label className="flex cursor-pointer items-start gap-2 text-xs text-text-muted leading-relaxed">
+                        <input
+                          type="checkbox"
+                          checked={shareChat}
+                          onChange={(e) => setShareChat(e.target.checked)}
+                          className="mt-0.5 accent-primary"
+                        />
+                        {t.help.feedback.attachChat}
+                      </label>
                     </div>
                   )}
 
@@ -615,6 +610,9 @@ export default function HelpAssistant() {
                           {draft.composed_by === 'llm'
                             ? t.help.feedback.previewHint
                             : t.help.feedback.fallbackHint}
+                        </p>
+                        <p className="text-xs text-text-muted leading-relaxed mt-1.5">
+                          {t.help.feedback.publicNote}{shareChat && ` ${t.help.feedback.publicChatNote}`}
                         </p>
                       </div>
 
