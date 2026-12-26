@@ -418,7 +418,7 @@ async def undo_care_done(action: CareUndo, db = Depends(db_dep),
                           account = Depends(require_editor)):
     # Find the care log — scoped to the caller's household
     cursor = await db.execute(
-        """SELECT cl.id, cl.plant_id, cl.care_type
+        """SELECT cl.id, cl.plant_id, cl.care_type, cl.done_at
            FROM care_log cl
            JOIN plants p ON cl.plant_id = p.id
            WHERE cl.id = ? AND p.household_id = ?""",
@@ -428,13 +428,20 @@ async def undo_care_done(action: CareUndo, db = Depends(db_dep),
     if not log_entry:
         raise HTTPException(status_code=404, detail="Care log entry not found")
 
-    # Find the matching schedule
+    # Find the schedule this entry completed. A plant can hold a regular and an
+    # extra (heat) watering; "done" stamps the log and its schedule with the
+    # same moment, so that match wins, even if a sync has retired the extra
+    # since. Otherwise the regular schedule is the one to restore.
     cursor = await db.execute(
         """SELECT cs.id FROM care_schedules cs
            JOIN plants p ON cs.plant_id = p.id
-           WHERE cs.plant_id = ? AND cs.care_type = ? AND cs.is_active = 1
-             AND p.household_id = ?""",
-        (log_entry["plant_id"], log_entry["care_type"], account["household_id"]),
+           WHERE cs.plant_id = ? AND cs.care_type = ?
+             AND (cs.is_active = 1 OR (cs.is_ephemeral = 1 AND cs.last_done = ?))
+             AND p.household_id = ?
+           ORDER BY CASE WHEN cs.last_done = ? THEN 0 ELSE 1 END, cs.is_ephemeral, cs.id
+           LIMIT 1""",
+        (log_entry["plant_id"], log_entry["care_type"], log_entry["done_at"],
+         account["household_id"], log_entry["done_at"]),
     )
     schedule = await cursor.fetchone()
 

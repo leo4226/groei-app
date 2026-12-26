@@ -304,7 +304,7 @@ async def test_calendar_events_can_pin_overdue_before_natural_occurrence(client,
         "/api/calendar/events",
         params={
             "from": today.isoformat(),
-            "to": (today + timedelta(days=5)).isoformat(),
+            "to": (today + timedelta(days=8)).isoformat(),
             "pin_overdue": "true",
         },
         headers=auth_header,
@@ -312,9 +312,10 @@ async def test_calendar_events_can_pin_overdue_before_natural_occurrence(client,
 
     assert response.status_code == 200
     waters = [event for event in response.json() if event["plant_id"] == plant_id]
+    # The next round counts from today, not from the date that was missed.
     assert [event["date"] for event in waters] == [
         today.isoformat(),
-        (today + timedelta(days=2)).isoformat(),
+        (today + timedelta(days=7)).isoformat(),
     ]
     assert [event["overdue"] for event in waters] == [True, False]
 

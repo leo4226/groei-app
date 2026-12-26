@@ -11,8 +11,6 @@ from services.local_time import local_today
 
 EXTRA_SCHEMA = """
     ALTER TABLE maps ADD COLUMN slug TEXT;
-    ALTER TABLE maps ADD COLUMN lat REAL;
-    ALTER TABLE maps ADD COLUMN lon REAL;
     ALTER TABLE maps ADD COLUMN viewbox TEXT;
     ALTER TABLE maps ADD COLUMN canvas_data TEXT;
     CREATE TABLE plant_species (

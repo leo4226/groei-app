@@ -586,10 +586,12 @@ async def list_calendar_events(
     # a 500 or hide ordinary scheduled care.
     warning_weather = None
     try:
-        sync_result = await sync_ephemeral_schedules(db)
+        sync_result = await sync_ephemeral_schedules(db, account["household_id"])
         warning_weather = sync_result.get("warning_weather")
     except Exception:
-        logger.warning("sync_ephemeral_schedules failed in calendar endpoint")
+        logger.warning(
+            "sync_ephemeral_schedules failed in calendar endpoint", exc_info=True,
+        )
 
     # The calendar is the fifth surface reading these warnings, and it would
     # otherwise be the one still saying "water" for a plant every other screen
@@ -852,11 +854,17 @@ async def list_calendar_events(
             # recurrences are speculative until that job is completed.
             if rhythm_config and pin_overdue and next_due < from_dt:
                 occurrences = [next_due]
+            elif pin_overdue and next_due < from_dt <= to_dt:
+                # Late work is pinned to the first day, and later rounds count
+                # from there: doing it today moves them all. Counting from the
+                # missed date announced a second watering days too early.
+                occurrences = _generate_occurrences(
+                    from_dt, interval_days, r.get("season_adjust"), from_dt, occurrence_to,
+                )
             elif (
                 next_due < from_dt
-                and (pin_overdue or not occurrences)
+                and not occurrences
                 and from_dt <= to_dt
-                and from_dt not in occurrences
             ):
                 # Month retains the legacy fallback when no recurrence lands
                 # in the requested range.

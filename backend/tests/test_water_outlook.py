@@ -28,8 +28,6 @@ def _forecast(*, stale: bool = False):
 
 
 async def _seed_outlook_data(db):
-    await db.execute("ALTER TABLE maps ADD COLUMN lat REAL")
-    await db.execute("ALTER TABLE maps ADD COLUMN lon REAL")
     await db.execute("INSERT INTO households (id, name) VALUES (2, 'Other')")
     await db.executemany(
         "INSERT INTO maps (id, name, map_type, lat, lon, household_id) VALUES (?, ?, ?, ?, ?, ?)",

@@ -36,6 +36,11 @@ Verify features in a desktop browser. Mobile testing not required during develop
 - **Weather** (`services/environment.py`, `services/weather_forecast.py`): one shared fetch per source, a 5 s timeout, and a 2-minute backoff after a failure. Rain and temperature are served from memory at once and refreshed in the background once older than 50 min (stale is fine for care advice). The per-map forecast is refreshed ahead the same way but **never served as fresh once expired**: warnings may only lean on a current forecast (`get_usable_forecast_days`). Map routers run the three lookups together (`_care_context` in `routers/maps.py`).
 - **Photos**: uploads store a ~480 px JPEG beside the original (`services/thumbnails.py`); `plant_photos.thumb_url` and `plants.photo_thumb_path` (migration 0083) hold it, NULL meaning "use the original". Anything that changes `plants.photo_path` must keep `photo_thumb_path` in step (`_sync_thumbnail` in `routers/plant_photos.py`). Photo and thumbnail keys are unique and never rewritten, so they are stored with a one-year immutable `Cache-Control`; never pass that header for a key that gets overwritten. Older photos get thumbnails from the admin job "Make photo thumbnails".
 
+### Calendar and agenda feed
+
+- **Weather tasks sync per household.** Opening the calendar calls `sync_ephemeral_schedules(db, household_id)`; only the notification cron runs it for everyone. Forecasts are read per map before the transaction opens, and unchanged tasks are not rewritten. A weather task that was done or skipped today stays that way.
+- **The ICS feed is cached in-process and dropped on every successful write by a household member** (`FeedInvalidationMiddleware` in `main.py`), so finished care is gone at the next poll. How often Outlook, Google or Apple poll is up to them.
+
 ### Database
 
 - **Postgres only** — SQLite was dropped; the backend requires `DATABASE_URL` (asyncpg) even for local dev. Set in `backend/.env`. Leftover `backend/*.db` SQLite files are unused.

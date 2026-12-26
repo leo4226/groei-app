@@ -217,3 +217,17 @@ def serialize_calendar(
     lines.append("END:VCALENDAR")
     folded = [part for line in lines for part in _fold_line(line)]
     return ("\r\n".join(folded) + "\r\n").encode("utf-8")
+
+
+def content_fingerprint(payload: bytes) -> str:
+    """Hash of a feed without its timestamps.
+
+    Every build is stamped with the moment it was made, so a calendar app sees
+    that an event it already holds has changed. Those stamps alone must not
+    make an unchanged feed look new to a conditional request.
+    """
+    content = b"\r\n".join(
+        line for line in payload.split(b"\r\n")
+        if not line.startswith((b"DTSTAMP:", b"LAST-MODIFIED:"))
+    )
+    return hashlib.sha256(content).hexdigest()

@@ -25,7 +25,11 @@ try:
 except ImportError:
     pass
 
+from jose import JWTError
+
+from auth import decode_token
 from database import init_pool, close_pool, get_db
+from services.calendar_feed_cache import forget_household_feeds
 from routers import users, locations, plants, objects, care, maps, ground_zones
 from routers import plant_care, species, spots, icons
 from routers import admin, alerts, weed_catalog, weed_sightings, auth, calendar
@@ -162,6 +166,46 @@ class BodySizeLimitMiddleware:
 
 
 app.add_middleware(BodySizeLimitMiddleware)
+
+
+class FeedInvalidationMiddleware:
+    """After a member's successful write, drop their household's agenda feeds.
+
+    Done here once instead of in each of the dozens of endpoints that touch
+    care, plants, maps or preferences: one forgotten endpoint meant a finished
+    task lingering in Outlook or Google. A dropped feed costs one rebuild on
+    the next poll; an unnecessary drop is harmless.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] in ("GET", "HEAD", "OPTIONS"):
+            await self.app(scope, receive, send)
+            return
+
+        async def forgetting_send(message):
+            if message["type"] == "http.response.start" and message["status"] < 400:
+                household_id = _household_from_bearer(scope)
+                if household_id is not None:
+                    forget_household_feeds(household_id)
+            await send(message)
+
+        await self.app(scope, receive, forgetting_send)
+
+
+def _household_from_bearer(scope) -> int | None:
+    for name, value in scope.get("headers", []):
+        if name == b"authorization" and value[:7].lower() == b"bearer ":
+            try:
+                return decode_token(value[7:].decode("latin-1").strip())["household_id"]
+            except JWTError:
+                return None  # guest or integration token
+    return None
+
+
+app.add_middleware(FeedInvalidationMiddleware)
 
 _origins = os.environ.get("CORS_ORIGINS", "http://localhost:5173").split(",")
 app.add_middleware(

@@ -47,8 +47,6 @@ async def atlas_db(seeded_db):
         "sort_order INTEGER DEFAULT 0",
         "bearing DOUBLE PRECISION DEFAULT 0",
         "canvas_data TEXT",
-        "lat DOUBLE PRECISION",
-        "lon DOUBLE PRECISION",
         "streek_slug TEXT",
         "streek_source TEXT DEFAULT 'auto'",
         "is_public INTEGER NOT NULL DEFAULT 0",
