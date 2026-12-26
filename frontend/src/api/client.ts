@@ -1158,6 +1158,29 @@ export const calendarSubscription = {
   },
 }
 
+export interface OutlookStatus {
+  /** False until the server has a Microsoft app registration. */
+  available: boolean
+  connected: boolean
+  needs_reconnect: boolean
+  error: 'sign_in_expired' | 'calendar_removed' | 'temporary' | null
+  address: string | null
+  last_synced_at: string | null
+  config: CalendarSubscriptionConfig | null
+}
+
+/** Direct Outlook link; see backend routers/outlook.py. */
+export const outlookCalendar = {
+  status: () => api<OutlookStatus>('GET', '/calendar/outlook'),
+  start: (config: CalendarSubscriptionConfig) =>
+    api<{ authorize_url: string }>('POST', '/calendar/outlook/start', { body: config }),
+  connect: (code: string, state: string) =>
+    api<OutlookStatus>('POST', '/calendar/outlook/connect', { body: { code, state } }),
+  update: (config: CalendarSubscriptionConfig) =>
+    api<OutlookStatus>('PATCH', '/calendar/outlook', { body: config }),
+  disconnect: () => api<{ calendar_removed: boolean }>('DELETE', '/calendar/outlook'),
+}
+
 /** Read-only token for a personal dashboard (LAveren); see backend routers/integrations.py. */
 /** 'read' = snapshot + map thumbnails; 'care' = also marks care done. */
 export type IntegrationTokenScope = 'read' | 'care'

@@ -246,6 +246,26 @@ SCHEMA = """
         updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         revoked_at TIMESTAMP
     );
+    CREATE TABLE outlook_connections (
+        account_id INTEGER PRIMARY KEY,
+        refresh_token_enc TEXT NOT NULL,
+        calendar_id TEXT NOT NULL,
+        outlook_address TEXT,
+        config_json TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active',
+        last_error TEXT,
+        last_synced_at TIMESTAMP,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE outlook_events (
+        account_id INTEGER NOT NULL,
+        uid TEXT NOT NULL,
+        event_date DATE NOT NULL,
+        event_id TEXT,
+        transaction_id TEXT NOT NULL,
+        content_hash TEXT NOT NULL,
+        PRIMARY KEY (account_id, uid)
+    );
     CREATE TABLE integration_tokens (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         account_id INTEGER NOT NULL,

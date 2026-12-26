@@ -70,6 +70,8 @@ _TABLES_WITHOUT_ID = frozenset({
     "household_care_rhythm_preferences",
     "map_care_rhythm_overrides",
     "notification_preferences",
+    "outlook_connections",
+    "outlook_events",
     "plantnet_quota",
     "streken",
     "weather_cache",

@@ -40,6 +40,11 @@ Verify features in a desktop browser. Mobile testing not required during develop
 
 - **Weather tasks sync per household.** Opening the calendar calls `sync_ephemeral_schedules(db, household_id)`; only the notification cron runs it for everyone. Forecasts are read per map before the transaction opens, and unchanged tasks are not rewritten. A weather task that was done or skipped today stays that way.
 - **The ICS feed is cached in-process and dropped on every successful write by a household member** (`FeedInvalidationMiddleware` in `main.py`), so finished care is gone at the next poll. How often Outlook, Google or Apple poll is up to them.
+- **The direct Outlook link does not wait for polling** (`routers/outlook.py`, `services/outlook_sync.py`, `services/outlook_graph.py`, migration 0087). A member signs in with Microsoft once; Floreren then keeps its own "Floreren" calendar in their Outlook equal to the plan, one way, and never touches another calendar.
+  - Every successful write by a household member triggers a sync about 2 s later. The digest cron and an app start sync everyone, for a new day, weather or a sync cut off by a deploy. Code that changes care outside a member's request must call `forget_household_feeds` and `outlook_sync.household_changed` itself (see `_generate_thresholds_deferred`).
+  - It uses the feed's projection and texts (`_project_events`, `event_text`), compares with `outlook_events` and sends only differences. A create is written down with its transaction id before it is sent, so a lost answer never doubles an event. Never hold a DB connection while waiting for Microsoft.
+  - The refresh token is stored encrypted with a key derived from `JWT_SECRET`; a new `JWT_SECRET` means every member reconnects.
+  - Off, and hidden in the UI, unless `OUTLOOK_CLIENT_ID` and `OUTLOOK_CLIENT_SECRET` are set on Fly. Setup: `docs/outlook-setup.md`.
 
 ### Database
 

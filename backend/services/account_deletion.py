@@ -47,6 +47,8 @@ async def delete_account(db, account_id: int) -> None:
     await db.execute("DELETE FROM plantnet_quota WHERE account_id = ?", (account_id,))
     await db.execute("DELETE FROM household_invites WHERE created_by = ?", (account_id,))
     await db.execute("DELETE FROM integration_tokens WHERE account_id = ?", (account_id,))
+    await db.execute("DELETE FROM outlook_events WHERE account_id = ?", (account_id,))
+    await db.execute("DELETE FROM outlook_connections WHERE account_id = ?", (account_id,))
     # Keyed on users.account_id (migration 0073), never on the display name: a
     # name match once deleted an unrelated profile that happened to share it.
     profiles = await db.execute_fetchall(

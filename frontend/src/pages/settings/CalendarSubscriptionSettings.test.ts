@@ -4,7 +4,7 @@ import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LanguageProvider } from '../../context/LanguageContext'
-import { calendarSubscription, household } from '../../api/client'
+import { calendarSubscription, household, outlookCalendar } from '../../api/client'
 import CalendarSubscriptionSettings from './CalendarSubscriptionSettings'
 
 vi.mock('../../api/client', () => ({
@@ -18,6 +18,7 @@ vi.mock('../../api/client', () => ({
   household: {
     calendarGrouping: vi.fn(),
   },
+  outlookCalendar: { status: vi.fn(), update: vi.fn() },
 }))
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -52,6 +53,7 @@ describe('CalendarSubscriptionSettings', () => {
       config: null,
       created_at: null,
     })
+    vi.mocked(outlookCalendar.status).mockRejectedValue(new Error('not deployed yet'))
     vi.mocked(household.calendarGrouping).mockResolvedValue({
       rules: [],
       maps: [
@@ -253,5 +255,28 @@ describe('CalendarSubscriptionSettings', () => {
       await flush()
     })
     expect(calendarSubscription.create).toHaveBeenCalledTimes(1)
+  })
+
+  it('saves the choices to Outlook without making a private link', async () => {
+    const config = { environment: 'indoor' as const, map_ids: [], care_types: [], include_context: false, privacy: false }
+    const connected = {
+      available: true, connected: true, needs_reconnect: false, error: null,
+      address: null, last_synced_at: '2026-12-26T09:00:00', config,
+    }
+    vi.mocked(outlookCalendar.status).mockResolvedValue(connected)
+    vi.mocked(outlookCalendar.update).mockResolvedValue(connected)
+    await act(async () => {
+      root.render(createElement(LanguageProvider, null, createElement(CalendarSubscriptionSettings)))
+      await flush()
+    })
+    vi.mocked(calendarSubscription.create).mockClear()
+    vi.mocked(calendarSubscription.update).mockClear()
+    await act(async () => {
+      button(container, 'Save calendar settings').click()
+      await flush()
+    })
+    expect(outlookCalendar.update).toHaveBeenCalledWith(config)
+    expect(calendarSubscription.create).not.toHaveBeenCalled()
+    expect(calendarSubscription.update).not.toHaveBeenCalled()
   })
 })

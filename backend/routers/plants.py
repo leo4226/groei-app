@@ -17,6 +17,8 @@ from services.scheduling import calculate_next_due
 from services.plant_reader import enrich_plant_full, _compute_care_status, _coerce_dates
 from services.phenology import parse_phenology
 from species_service import get_or_create_species, regenerate_species_phenology
+from services import outlook_sync
+from services.calendar_feed_cache import forget_household_feeds
 from threshold_service import generate_thresholds
 from services.deferred import fire_and_forget
 from services.local_time import local_today
@@ -51,6 +53,14 @@ async def _generate_thresholds_deferred(
         await db.commit()
         await _seed_care_schedules(db, plant_id, thresholds_json)
         await db.commit()
+        plants = await db.execute_fetchall(
+            "SELECT household_id FROM plants WHERE id = ?", (plant_id,),
+        )
+    # The new rhythm lands minutes after the request that created the plant,
+    # so nothing else would tell the member's agenda about it.
+    if plants:
+        forget_household_feeds(int(plants[0]["household_id"]))
+        outlook_sync.household_changed(int(plants[0]["household_id"]))
 
 
 def _species_text_changed(old: str | None, new: str | None) -> bool:

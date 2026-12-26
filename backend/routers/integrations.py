@@ -38,6 +38,7 @@ from auth import capabilities_for_role, get_current_account, require_editor
 from database import db_dep
 from models import CareAction
 from services import integration_snapshot as snapshot_service
+from services import outlook_sync
 from services.calendar_feed_cache import forget_household_feeds
 from services.local_time import local_today
 
@@ -375,6 +376,7 @@ async def integration_care_done(
     # Every member's dashboard should see it done on its next pull.
     snapshot_service.forget_household(int(row["household_id"]))
     forget_household_feeds(int(row["household_id"]))
+    outlook_sync.household_changed(int(row["household_id"]))
     return {
         "ok": True,
         "schedule_id": schedule["id"],

@@ -45,6 +45,9 @@ POLICY_ENTRIES = (
         ("POST", "/api/bug-report"),
         ("POST", "/api/bug-report/draft"),
         ("DELETE", "/api/calendar/subscription"),
+        ("PATCH", "/api/calendar/outlook"),
+        ("POST", "/api/calendar/outlook/connect"),
+        ("POST", "/api/calendar/outlook/start"),
         ("PATCH", "/api/calendar/subscription"),
         ("POST", "/api/calendar/subscription"),
         ("POST", "/api/care-rhythm/apply"),
@@ -155,6 +158,8 @@ POLICY_ENTRIES = (
         ("POST", "/api/auth/change-password"),
         ("POST", "/api/auth/delete-account"),
         ("POST", "/api/auth/logout-all"),
+        # Unlinking their own Outlook; linking it stays editor-only.
+        ("DELETE", "/api/calendar/outlook"),
         ("DELETE", "/api/push/subscription"),
         ("POST", "/api/push/subscription"),
         ("POST", "/api/push/test"),
