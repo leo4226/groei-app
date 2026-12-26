@@ -13,6 +13,9 @@ type ApiOptions = {
   form?: FormData
   params?: Record<string, string>
   signal?: AbortSignal
+  /** The server recognises this request when it arrives twice, so a write may
+   * be resent after a dropped connection. */
+  repeatable?: boolean
 }
 
 /** Machine-readable outages the API names, so the app can explain itself.
@@ -124,7 +127,11 @@ async function apiWithTimeout<T>(method: string, path: string, options: ApiOptio
 }
 
 async function api<T>(method: string, path: string, options: ApiOptions = {}): Promise<T> {
-  return withNetworkRetry(() => apiRequest<T>(method, path, options))
+  const run = () => apiRequest<T>(method, path, options)
+  // A dropped connection does not say whether the server did the work, so a
+  // write that would happen twice is left to the person to try again.
+  const safeToRepeat = method === 'GET' || method === 'PUT' || options.repeatable
+  return safeToRepeat ? withNetworkRetry(run) : run()
 }
 
 // ── Exported local types ──
@@ -584,8 +591,8 @@ export const groundZones = {
 }
 
 export const care = {
-  done:           (plantId: number, careType: string, userId: number, notes?: string, water_amount?: number, scheduleId?: number) => api<{ ok: boolean; next_due: string; care_log_id: number; previous_next_due: string | null; previous_last_done: string | null; previous_last_done_by: number | null }>('POST', '/care/done', { body: { plant_id: plantId, care_type: careType, user_id: userId, notes, water_amount, schedule_id: scheduleId } }),
-  skip:           (plantId: number, careType: string, userId: number)                  => api<void>('POST', '/care/skip', { body: { plant_id: plantId, care_type: careType, user_id: userId } }),
+  done:           (plantId: number, careType: string, userId: number, notes?: string, water_amount?: number, scheduleId?: number) => api<{ ok: boolean; next_due: string; care_log_id: number; previous_next_due: string | null; previous_last_done: string | null; previous_last_done_by: number | null }>('POST', '/care/done', { body: { plant_id: plantId, care_type: careType, user_id: userId, notes, water_amount, schedule_id: scheduleId }, repeatable: true }),
+  skip:           (plantId: number, careType: string, userId: number, scheduleId?: number) => api<void>('POST', '/care/skip', { body: { plant_id: plantId, care_type: careType, user_id: userId, schedule_id: scheduleId }, repeatable: true }),
   undo:           (careLogId: number, previousNextDue: string | null, previousLastDone: string | null, previousLastDoneBy: number | null) => api<{ ok: boolean }>('POST', '/care/undo', { body: { care_log_id: careLogId, previous_next_due: previousNextDue, previous_last_done: previousLastDone, previous_last_done_by: previousLastDoneBy } }),
   deleteSchedule: (scheduleId: number)                                                  => api<void>('DELETE', `/care/schedules/${scheduleId}`),
   updateScheduleInterval: (scheduleId: number, intervalDays: number)                    => api<{ ok: boolean; schedule_id: number; interval_days: number }>('PATCH', `/care/schedules/${scheduleId}`, { body: { interval_days: intervalDays } }),

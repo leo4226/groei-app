@@ -10,6 +10,9 @@
  *
  * An HTTP error (401, 500, …) is a *response* and is never retried here — the
  * caller decides what a status means.
+ *
+ * Only for requests that may arrive twice: the server can have done the work
+ * and lost the answer on the way back.
  */
 export async function withNetworkRetry<T>(run: () => Promise<T>, maxRetries = 2): Promise<T> {
   let lastError: unknown

@@ -8,6 +8,12 @@ from models import (
     MapWateringRoundCompleteIn, MapWateringRoundOut,
     MoistureCheckResolveIn, MoistureCheckResolveOut,
 )
+from services.care_repeats import recall_care_action, remember_care_action
+from services.db_transactions import (
+    database_transaction,
+    for_update_clause,
+    supports_row_locks,
+)
 from services.scheduling import calculate_next_due
 from services.garden_care import (
     GardenCareSelectionError,
@@ -158,117 +164,105 @@ async def complete_map_watering_round(
     }
 
 
+async def _lock_schedule(db, action: CareAction, household_id: int) -> dict:
+    """The schedule this action is about, held until the transaction ends.
+
+    A plant can have a regular schedule and a weather-made extra one for the
+    same care type. The id decides; without one, the regular schedule does.
+    """
+    query = """SELECT cs.id, cs.interval_days, cs.season_adjust, cs.is_ephemeral,
+                      cs.next_due, cs.last_done, cs.last_done_by,
+                      p.container_id, COALESCE(m.map_type, 'outdoor') AS map_type
+               FROM care_schedules cs JOIN plants p ON cs.plant_id = p.id
+               LEFT JOIN maps m ON m.id = p.map_id
+               WHERE cs.plant_id = ? AND cs.care_type = ? AND cs.is_active = 1
+                 AND p.household_id = ?"""
+    params: tuple = (action.plant_id, action.care_type, household_id)
+    if action.schedule_id is not None:
+        query += " AND cs.id = ?"
+        params += (action.schedule_id,)
+    query += " ORDER BY cs.is_ephemeral, cs.id LIMIT 1"
+    if supports_row_locks(db):
+        # Only the schedule: Postgres refuses to lock the outer-joined map.
+        query += for_update_clause(db) + " OF cs"
+    rows = await db.execute_fetchall(query, params)
+    if not rows:
+        raise HTTPException(status_code=404, detail="No active schedule found")
+    return dict(rows[0])
+
+
+def _next_due_after(schedule: dict, care_type: str, today: date) -> date:
+    if schedule["is_ephemeral"]:
+        return today + timedelta(days=1)
+    interval_days = schedule_interval_days(schedule, care_type)
+    if interval_days is None:
+        raise HTTPException(status_code=422, detail="Invalid schedule interval")
+    return calculate_next_due(today, interval_days, schedule["season_adjust"])
+
+
 @router.post("/care/done")
 async def mark_care_done(action: CareAction, db = Depends(db_dep),
                          account = Depends(require_editor)):
-    # Find the matching schedule — scoped to the caller's household
-    schedule_query = """SELECT cs.id, cs.interval_days, cs.season_adjust, cs.is_ephemeral,
-                               cs.next_due, cs.last_done, cs.last_done_by,
-                               p.container_id, COALESCE(m.map_type, 'outdoor') AS map_type
-                        FROM care_schedules cs JOIN plants p ON cs.plant_id = p.id
-                        LEFT JOIN maps m ON m.id = p.map_id
-                        WHERE cs.plant_id = ? AND cs.care_type = ? AND cs.is_active = 1
-                          AND p.household_id = ?"""
-    schedule_params: tuple = (
-        action.plant_id,
-        action.care_type,
-        account["household_id"],
-    )
-    if action.schedule_id is not None:
-        schedule_query += " AND cs.id = ?"
-        schedule_params += (action.schedule_id,)
-    cursor = await db.execute(schedule_query, schedule_params)
-    schedule = await cursor.fetchone()
-    if not schedule:
-        raise HTTPException(status_code=404, detail="No active schedule found")
-
     user_id = await caller_user_id(db, account)
-    now = datetime.now()
-    today = local_today()
+    async with database_transaction(db):
+        schedule = await _lock_schedule(db, action, account["household_id"])
+        key = ("done", schedule["id"], user_id, action.notes)
+        repeated = await recall_care_action(db, key, schedule)
+        if repeated is not None:
+            return repeated
 
-    # Insert care log (id returned so the client can attach a photo to it)
-    cursor = await db.execute(
-        """INSERT INTO care_log (plant_id, care_type, done_by, done_at, notes, skipped)
-           VALUES (?, ?, ?, ?, ?, FALSE)""",
-        (action.plant_id, action.care_type, user_id, now, action.notes),
-    )
-    care_log_id = cursor.lastrowid
-
-    # Capture previous state for undo support
-    previous_next_due = schedule.get("next_due")
-    previous_last_done = schedule.get("last_done")
-    previous_last_done_by = schedule.get("last_done_by")
-
-    # Update schedule
-    if schedule["is_ephemeral"]:
-        next_due = today + timedelta(days=1)
-    else:
-        interval_days = schedule_interval_days(schedule, action.care_type)
-        if interval_days is None:
-            raise HTTPException(status_code=422, detail="Invalid schedule interval")
-        next_due = calculate_next_due(
-            today, interval_days, schedule["season_adjust"]
+        now = datetime.now()
+        next_due = _next_due_after(schedule, action.care_type, local_today())
+        # Insert care log (id returned so the client can attach a photo to it)
+        cursor = await db.execute(
+            """INSERT INTO care_log (plant_id, care_type, done_by, done_at, notes, skipped)
+               VALUES (?, ?, ?, ?, ?, FALSE)""",
+            (action.plant_id, action.care_type, user_id, now, action.notes),
         )
-    await db.execute(
-        """UPDATE care_schedules
-           SET last_done = ?, last_done_by = ?, next_due = ?
-           WHERE id = ?""",
-        (now, user_id, next_due, schedule["id"]),
-    )
+        care_log_id = cursor.lastrowid
+        await db.execute(
+            """UPDATE care_schedules
+               SET last_done = ?, last_done_by = ?, next_due = ?
+               WHERE id = ?""",
+            (now, user_id, next_due, schedule["id"]),
+        )
 
-    await db.commit()
-    return {
-        "ok": True, "next_due": str(next_due), "care_log_id": care_log_id,
-        "previous_next_due": str(previous_next_due) if previous_next_due else None,
-        "previous_last_done": str(previous_last_done) if previous_last_done else None,
-        "previous_last_done_by": previous_last_done_by,
-    }
+        # Previous state, for undo.
+        previous = {name: schedule.get(name) for name in ("next_due", "last_done", "last_done_by")}
+        response = {
+            "ok": True, "next_due": str(next_due), "care_log_id": care_log_id,
+            "previous_next_due": str(previous["next_due"]) if previous["next_due"] else None,
+            "previous_last_done": str(previous["last_done"]) if previous["last_done"] else None,
+            "previous_last_done_by": previous["last_done_by"],
+        }
+        remember_care_action(key, care_log_id, next_due, response)
+    return response
 
 
 @router.post("/care/skip")
 async def skip_care(action: CareAction, db = Depends(db_dep),
                     account = Depends(require_editor)):
-    cursor = await db.execute(
-        """SELECT cs.id, cs.interval_days, cs.season_adjust, cs.is_ephemeral,
-                  p.container_id, COALESCE(m.map_type, 'outdoor') AS map_type
-           FROM care_schedules cs JOIN plants p ON cs.plant_id = p.id
-           LEFT JOIN maps m ON m.id = p.map_id
-           WHERE cs.plant_id = ? AND cs.care_type = ? AND cs.is_active = 1
-             AND p.household_id = ?""",
-        (action.plant_id, action.care_type, account["household_id"]),
-    )
-    schedule = await cursor.fetchone()
-    if not schedule:
-        raise HTTPException(status_code=404, detail="No active schedule found")
-
     user_id = await caller_user_id(db, account)
-    now = datetime.now()
-    today = local_today()
+    async with database_transaction(db):
+        schedule = await _lock_schedule(db, action, account["household_id"])
+        key = ("skip", schedule["id"], user_id, action.notes)
+        repeated = await recall_care_action(db, key, schedule)
+        if repeated is not None:
+            return repeated
 
-    # Insert care log with skipped=1
-    await db.execute(
-        """INSERT INTO care_log (plant_id, care_type, done_by, done_at, notes, skipped)
-           VALUES (?, ?, ?, ?, ?, TRUE)""",
-        (action.plant_id, action.care_type, user_id, now, action.notes),
-    )
-
-    # Advance next_due
-    if schedule["is_ephemeral"]:
-        next_due = today + timedelta(days=1)
-    else:
-        interval_days = schedule_interval_days(schedule, action.care_type)
-        if interval_days is None:
-            raise HTTPException(status_code=422, detail="Invalid schedule interval")
-        next_due = calculate_next_due(
-            today, interval_days, schedule["season_adjust"]
+        next_due = _next_due_after(schedule, action.care_type, local_today())
+        cursor = await db.execute(
+            """INSERT INTO care_log (plant_id, care_type, done_by, done_at, notes, skipped)
+               VALUES (?, ?, ?, ?, ?, TRUE)""",
+            (action.plant_id, action.care_type, user_id, datetime.now(), action.notes),
         )
-    await db.execute(
-        "UPDATE care_schedules SET next_due = ? WHERE id = ?",
-        (next_due, schedule["id"]),
-    )
-
-    await db.commit()
-    return {"ok": True, "next_due": str(next_due)}
+        await db.execute(
+            "UPDATE care_schedules SET next_due = ? WHERE id = ?",
+            (next_due, schedule["id"]),
+        )
+        response = {"ok": True, "next_due": str(next_due)}
+        remember_care_action(key, cursor.lastrowid, next_due, response)
+    return response
 
 
 @router.post("/care/garden/complete", response_model=GardenCareOperationOut)
@@ -445,33 +439,34 @@ async def undo_care_done(action: CareUndo, db = Depends(db_dep),
     )
     schedule = await cursor.fetchone()
 
-    # Restore schedule state to before the care action — but only when an
-    # active schedule exists. Quick-logged care on a schedule-less plant has
-    # nothing to restore; the log entry is deleted either way (#791).
-    if schedule:
-        # The previous attribution comes back from the client; only restore it
-        # when it names a profile in this household.
-        previous_last_done_by = action.previous_last_done_by
-        if previous_last_done_by is not None:
-            owned = await db.execute_fetchall(
-                "SELECT id FROM users WHERE id = ? AND household_id = ?",
-                (previous_last_done_by, account["household_id"]),
+    async with database_transaction(db):
+        # Restore schedule state to before the care action — but only when an
+        # active schedule exists. Quick-logged care on a schedule-less plant has
+        # nothing to restore; the log entry is deleted either way (#791).
+        if schedule:
+            # The previous attribution comes back from the client; only restore it
+            # when it names a profile in this household.
+            previous_last_done_by = action.previous_last_done_by
+            if previous_last_done_by is not None:
+                owned = await db.execute_fetchall(
+                    "SELECT id FROM users WHERE id = ? AND household_id = ?",
+                    (previous_last_done_by, account["household_id"]),
+                )
+                if not owned:
+                    previous_last_done_by = None
+            await db.execute(
+                """UPDATE care_schedules
+                   SET last_done = ?, last_done_by = ?, next_due = ?
+                   WHERE id = ?""",
+                (action.previous_last_done, previous_last_done_by,
+                 action.previous_next_due, schedule["id"]),
             )
-            if not owned:
-                previous_last_done_by = None
-        await db.execute(
-            """UPDATE care_schedules
-               SET last_done = ?, last_done_by = ?, next_due = ?
-               WHERE id = ?""",
-            (action.previous_last_done, previous_last_done_by,
-             action.previous_next_due, schedule["id"]),
-        )
 
-    # Delete the care log entry
-    await db.execute("DELETE FROM care_log WHERE id = ?", (action.care_log_id,))
+        # Delete the care log entry
+        await db.execute("DELETE FROM care_log WHERE id = ?", (action.care_log_id,))
 
-    await db.commit()
     return {"ok": True}
+
 
 @router.patch("/care/schedules/{schedule_id}")
 async def update_schedule_interval(

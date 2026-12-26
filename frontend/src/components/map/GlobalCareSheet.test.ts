@@ -2,7 +2,7 @@
 
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LanguageProvider } from '../../context/LanguageContext'
 import { useFloreren } from '../../store/useFloreren'
 import type { WeatherWarningGroupOut, WarningSummaryOut } from '../../types'
@@ -112,5 +112,33 @@ describe('GlobalCareSheet weather acknowledgment', () => {
 
     expect(button(container, 'Got it')).toBeTruthy()
     expect(container.textContent).not.toContain('Seen weather guidance')
+  })
+})
+
+describe('GlobalCareSheet care actions', () => {
+  it('keeps plants that were not saved in the list and says how many', async () => {
+    localStorage.setItem('floreren_lang', 'en')
+    const plant = (id: number) => ({
+      plant_id: id, plant_name: `Plant ${id}`, plant_icon_variant: null, environment: 'indoor',
+      map_name: 'Home', care_type: 'water', top_warning: null, days_overdue: 0, schedule_id: id * 10,
+    })
+    const markCareDone = vi.fn((id: number) =>
+      id === 2 ? Promise.reject(new Error('offline')) : Promise.resolve(undefined))
+    useFloreren.setState({
+      warningSummary: { ...summary([]), buckets: { nu: [], vandaag: [plant(1), plant(2)], komende_week: [] } },
+      markCareDone,
+    })
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    await act(async () => { root.render(createElement(LanguageProvider, null, createElement(GlobalCareSheet))) })
+
+    await act(async () => { button(container, 'Done').click() })
+
+    expect(markCareDone).toHaveBeenCalledWith(1, 'water', undefined, undefined, 10)
+    expect(container.textContent).toContain('1 not saved')
+    expect(container.textContent).toContain('1 plant')
+    act(() => root.unmount())
+    container.remove()
   })
 })

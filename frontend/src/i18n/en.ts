@@ -1806,6 +1806,7 @@ export const en: Translations = {
     sheetAllGoodGlobal: 'All gardens on schedule',
     sheetOtherGardenHint: 'in another garden',
     careDone: 'Done',
+    careNotSaved: (n) => `${n} not saved`,
     careSkip: 'Skip',
     careDoneAll: 'Done all',
     sheetNeedsAttention: 'Needs you now',

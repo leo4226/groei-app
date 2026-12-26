@@ -127,8 +127,11 @@ export default function GlobalCareSheet({
     const key = keyOf(plant)
     setSaving(key)
     try {
-      await markCareDone(plant.plant_id, plant.care_type)
+      await markCareDone(plant.plant_id, plant.care_type, undefined, undefined, plant.schedule_id ?? undefined)
       setDoneIds((prev) => new Set([...prev, key]))
+    } catch (error) {
+      console.error('markCareDone failed:', error)
+      showToast(t.common.error)
     } finally {
       setSaving(null)
     }
@@ -139,8 +142,11 @@ export default function GlobalCareSheet({
     const key = keyOf(plant)
     setSaving(key)
     try {
-      await skipCare(plant.plant_id, plant.care_type)
+      await skipCare(plant.plant_id, plant.care_type, plant.schedule_id ?? undefined)
       setDoneIds((prev) => new Set([...prev, key]))
+    } catch (error) {
+      console.error('skipCare failed:', error)
+      showToast(t.common.error)
     } finally {
       setSaving(null)
     }
@@ -150,14 +156,18 @@ export default function GlobalCareSheet({
     if (readOnly) return
     setSaving(`group_${cardId}`)
     try {
-      await Promise.all(group.plants.map((p) => markCareDone(p.plant_id, group.care_type)))
-      setDoneIds((prev) => {
-        const next = new Set([...prev])
-        group.plants.forEach((p) => next.add(keyOf(p)))
-        return next
-      })
+      const results = await Promise.allSettled(group.plants.map((p) =>
+        markCareDone(p.plant_id, group.care_type, undefined, undefined, p.schedule_id ?? undefined)))
+      // Tick off what was saved and keep the rest in the list to try again.
+      const saved = group.plants.filter((_, i) => results[i].status === 'fulfilled')
+      setDoneIds((prev) => new Set([...prev, ...saved.map(keyOf)]))
       const { label } = getCareTypeDisplay(group.care_type, t)
-      showToast(`${group.plants.length}× ${label} · ${t.mapPage.careDone}`)
+      const done = `${saved.length}× ${label} · ${t.mapPage.careDone}`
+      showToast(
+        saved.length === group.plants.length ? done
+          : saved.length === 0 ? t.common.error
+          : `${done} · ${t.mapPage.careNotSaved(group.plants.length - saved.length)}`,
+      )
     } finally {
       setSaving(null)
     }
