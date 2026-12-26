@@ -8,11 +8,11 @@ import pytest
 from auth import create_token
 
 ADMIN_ROUTES = [
-    ("POST", "/api/admin/backfill-thresholds"),
+    # Every paid tool starts here.
+    ("POST", "/api/admin-panel/jobs"),
     ("GET",  "/api/admin/backfill-thresholds/preview"),
-    ("POST", "/api/admin/backfill-care-schedules"),
     ("GET",  "/api/admin/backfill-care-schedules/preview"),
-    ("POST", "/api/admin/backfill-plant-types"),
+    ("GET",  "/api/admin/backfill-plant-types/preview"),
     ("GET",  "/api/admin/accounts"),
 ]
 

@@ -1,4 +1,3 @@
-import json
 from typing import List
 
 from pydantic import BaseModel
@@ -6,11 +5,6 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from database import db_dep
 from auth import get_current_account, require_admin
-from threshold_service import generate_thresholds
-from routers.plants import _seed_care_schedules
-from services.icon_catalog import load_catalog
-import logging
-logger = logging.getLogger(__name__)
 from services.account_deletion import (
     delete_account as delete_account_rows,
     delete_household_if_empty as _delete_household_if_empty,
@@ -27,39 +21,6 @@ class BulkDeleteRequest(BaseModel):
     account_ids: List[int]
 
 
-@router.post("/admin/backfill-thresholds")
-async def backfill_thresholds(account=Depends(get_current_account), db = Depends(db_dep)):
-    """One-time tool: generate care_thresholds for all plants that don't have them yet."""
-    rows = await db.execute_fetchall(
-        "SELECT id, name, species FROM plants WHERE care_thresholds IS NULL AND is_active = 1"
-    )
-
-    processed = len(rows)
-    succeeded = 0
-    failures = []
-
-    for row in rows:
-        plant_id = row["id"]
-        name = row["name"]
-        species = row["species"]
-        try:
-            thresholds = await generate_thresholds(name, species)
-            await db.execute(
-                "UPDATE plants SET care_thresholds = ? WHERE id = ?",
-                (json.dumps(thresholds), plant_id),
-            )
-            await db.commit()
-            succeeded += 1
-            print(f"  ✓ Thresholds generated for plant {plant_id} ({name})")
-        except Exception as exc:
-            failures.append({"plant_id": plant_id, "name": name, "error": str(exc)})
-            logger.warning("Threshold backfill failed for plant %s (%s): %s", plant_id, name, exc)
-
-    result = {"processed": processed, "succeeded": succeeded, "failed": len(failures), "failures": failures}
-    await log_admin_action(db, account, "backfill_thresholds", target=f"{processed} plants", detail={"succeeded": succeeded, "failed": len(failures)})
-    return result
-
-
 @router.get("/admin/backfill-thresholds/preview")
 async def backfill_thresholds_preview(db = Depends(db_dep)):
     """Preview: count plants that backfill-thresholds would process."""
@@ -74,30 +35,6 @@ async def backfill_thresholds_preview(db = Depends(db_dep)):
         "missing_thresholds": len(rows),
         "has_thresholds": len(total_active) - len(rows),
     }
-
-
-@router.post("/admin/backfill-care-schedules")
-async def backfill_care_schedules(account=Depends(get_current_account), db = Depends(db_dep)):
-    """Seed care_schedules for all active plants that have thresholds but no water schedule."""
-    rows = await db.execute_fetchall(
-        """SELECT p.id, p.care_thresholds FROM plants p
-           WHERE p.care_thresholds IS NOT NULL AND p.is_active = 1
-           AND p.id NOT IN (
-               SELECT DISTINCT plant_id FROM care_schedules WHERE care_type = 'water' AND is_active = 1
-           )"""
-    )
-
-    seeded = 0
-    for row in rows:
-        try:
-            await _seed_care_schedules(db, row["id"], row["care_thresholds"])
-            seeded += 1
-        except Exception as exc:
-            logger.warning("Care schedule seed failed for plant %s: %s", row["id"], exc)
-
-    result = {"checked": len(rows), "seeded": seeded}
-    await log_admin_action(db, account, "backfill_care_schedules", target=f"{len(rows)} plants checked", detail=result)
-    return result
 
 
 @router.get("/admin/backfill-care-schedules/preview")
@@ -124,8 +61,6 @@ async def backfill_care_schedules_preview(db = Depends(db_dep)):
         "missing_schedules": len(rows),
         "has_schedules": len(total_with_thresholds) - len(rows),
     }
-
-
 
 
 @router.get("/admin/photo-embeddings/preview")
@@ -185,77 +120,6 @@ async def backfill_plant_types_preview(db = Depends(db_dep)):
     return {
         "total_active_plants": total[0]["n"],
         "missing_plant_type": len(rows),
-    }
-
-
-@router.post("/admin/backfill-plant-types")
-async def backfill_plant_types(db = Depends(db_dep)):
-    """Backfill NULL plant_type from the icon catalog's cat field for active plants.
-
-    Reads curated *and* generated icons. With the curated manifest alone, a
-    plant wearing an AI-generated icon could never get a plant_type — it was
-    skipped as "icon_key_not_in_catalog" every run. The equivalent job runner
-    (`_run_backfill_plant_types`, which is what the admin panel actually calls)
-    already used the full catalog; this is the copy that drifted.
-    """
-    manifest = await load_catalog(db)
-    icon_to_cat: dict[str, str] = {
-        p["id"]: p["cat"] for p in manifest if p.get("cat")
-    }
-
-    rows = await db.execute_fetchall(
-        "SELECT id, name, icon_key FROM plants "
-        "WHERE is_active = 1 AND plant_type IS NULL AND icon_key IS NOT NULL"
-    )
-
-    if not rows:
-        return {
-            "status": "ok",
-            "message": "No active plants need backfilling",
-            "found": 0,
-            "updated": 0,
-            "skipped": 0,
-            "details": [],
-            "skipped_details": [],
-        }
-
-    updated = 0
-    skipped_details: list[dict] = []
-    details: list[dict] = []
-
-    for row in rows:
-        icon_key = row["icon_key"]
-        cat = icon_to_cat.get(icon_key)
-        if cat:
-            await db.execute(
-                "UPDATE plants SET plant_type = ? WHERE id = ?",
-                (cat, row["id"]),
-            )
-            updated += 1
-            details.append({
-                "id": row["id"],
-                "name": row["name"],
-                "icon_key": icon_key,
-                "plant_type": cat,
-            })
-        else:
-            skipped_details.append({
-                "id": row["id"],
-                "name": row["name"],
-                "icon_key": icon_key,
-                "reason": "icon_key_not_in_manifest",
-                "message": "Icon key is not present in the icon manifest",
-            })
-
-    await db.commit()
-
-    return {
-        "status": "ok",
-        "found": len(rows),
-        "updated": updated,
-        "skipped": len(skipped_details),
-        "details": details,
-        "skipped_details": skipped_details,
     }
 
 

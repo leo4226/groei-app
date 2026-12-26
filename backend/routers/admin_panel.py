@@ -18,6 +18,9 @@ from services.storage import build_storage_from_env
 from services.icon_ai import generate_icon_variants
 from services.icon_catalog import load_catalog
 from services.admin_audit import log_admin_action
+from services.calendar_feed_cache import forget_household_feeds
+from services.db_transactions import database_transaction
+from services import outlook_sync
 from services.job_runner import start_job, is_kind_running, mark_stale_jobs_interrupted  # noqa: F401
 from routers.icon_generator import (
     generate_icon_svg, guess_category, derive_common_name,
@@ -276,6 +279,24 @@ async def _put_icon(storage, key: str, svg: str) -> str:
     return await asyncio.to_thread(storage.put, key, svg.encode("utf-8"), "image/svg+xml")
 
 
+async def _save_icon_rows(
+    db, base_id: str, name: str, latin: str, art: dict, potted_url: str, bare_url: str,
+) -> None:
+    """Replace both catalog rows of an icon in one go: the plants wearing it
+    lose their picture for as long as either row is missing."""
+    async with database_transaction(db):
+        for icon_id, form, variant_of, url in [
+            (base_id, "potted", None, potted_url),
+            (f"{base_id}_bare", "bare", base_id, bare_url),
+        ]:
+            await db.execute("DELETE FROM generated_icons WHERE id = ?", (icon_id,))
+            await db.execute(
+                "INSERT INTO generated_icons (id,name,sci,cat,form,variant_of,family,url,source) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
+                (icon_id, name, latin, art["cat"], form, variant_of, "", url, art["source"]),
+            )
+
+
 def _compose_icon(plant_svg: str, *, potted: bool) -> str:
     """Wrap an AI-generated plant fragment in the canonical 100x100 <svg>, on top
     of the standard curated pot (potted) or a ground shadow (bare). This keeps the
@@ -379,16 +400,20 @@ async def _fetch_admin_page(
     where: list[str],
     params: list[object],
     order_by: str,
+    tiebreak: str,
     limit: int,
     offset: int,
 ) -> dict:
+    """One page of a table. `tiebreak` is the row's id column: without it, rows
+    that sort equal (every household with 0 plants, say) may come back in a
+    different order per page, so some show up twice and others never."""
     where_sql = _where_sql(where)
     total_row = (await db.execute_fetchall(
         f"SELECT COUNT(*) as n {from_sql}{where_sql}",
         tuple(params),
     ))[0]
     rows = await db.execute_fetchall(
-        f"{select_sql} {from_sql}{where_sql} ORDER BY {order_by} LIMIT ? OFFSET ?",
+        f"{select_sql} {from_sql}{where_sql} ORDER BY {order_by}, {tiebreak} LIMIT ? OFFSET ?",
         tuple(params + [limit, offset]),
     )
     return {"rows": [_admin_row(r) for r in rows], "total": int(total_row["n"])}
@@ -583,7 +608,8 @@ def _small_plant_row(row: dict) -> dict:
 @router.get("/admin-panel/coverage")
 async def admin_coverage(admin=Depends(require_admin), db=Depends(db_dep)):
     plant_rows = [dict(r) for r in await db.execute_fetchall(
-        "SELECT id, name, species, species_id, icon_key, plant_type, is_active FROM plants"
+        "SELECT id, name, species, species_id, icon_key, plant_type, is_active, "
+        "       (care_thresholds IS NOT NULL) AS has_thresholds FROM plants"
     )]
     active_plants = [p for p in plant_rows if bool(p.get("is_active"))]
     archived_plants = [p for p in plant_rows if not bool(p.get("is_active"))]
@@ -724,6 +750,7 @@ async def admin_coverage(admin=Depends(require_admin), db=Depends(db_dep)):
         "plants": {
             "active_total": len(active_plants),
             "missing_species_link": len(missing_species_link_rows),
+            "missing_thresholds": sum(1 for p in active_plants if not p.get("has_thresholds")),
             "missing_species_link_rows": missing_species_link_rows[:50],
         },
         "species": species_stats,
@@ -1029,6 +1056,7 @@ async def admin_users(
         where=where,
         params=params,
         order_by=order_by,
+        tiebreak="a.id",
         limit=limit,
         offset=offset,
     )
@@ -1085,6 +1113,7 @@ async def admin_plants(
         where=where,
         params=params,
         order_by=order_by,
+        tiebreak="p.id",
         limit=limit,
         offset=offset,
     )
@@ -1103,7 +1132,7 @@ async def admin_species(
 ):
     where: list[str] = []
     params: list[object] = []
-    _add_search(where, params, q, ["ps.common_name_nl", "ps.latin_name"])
+    _add_search(where, params, q, ["ps.common_name_nl", "ps.common_name_en", "ps.latin_name"])
     if filter == "no_latin":
         where.append("(ps.latin_name IS NULL OR ps.latin_name = '')")
     elif filter == "no_thresholds":
@@ -1124,7 +1153,7 @@ async def admin_species(
         db,
         select_sql="""
             SELECT
-                ps.id, ps.common_name_nl, ps.latin_name,
+                ps.id, ps.common_name_nl, ps.common_name_en, ps.latin_name,
                 (ps.care_thresholds IS NOT NULL) as has_thresholds,
                 (ps.latin_name IS NOT NULL AND ps.latin_name != '') as has_latin_name,
                 (SELECT COUNT(*) FROM plants p
@@ -1134,6 +1163,7 @@ async def admin_species(
         where=where,
         params=params,
         order_by=order_by,
+        tiebreak="ps.id",
         limit=limit,
         offset=offset,
     )
@@ -1330,20 +1360,28 @@ async def regenerate_plant_icon(
     storage = build_storage_from_env()
 
     plants = await db.execute_fetchall(
-        "SELECT id, name, species, icon_key FROM plants WHERE id = ? AND is_active = 1",
+        "SELECT id, name, species, species_id, icon_key FROM plants WHERE id = ? AND is_active = 1",
         (plant_id,),
     )
     if not plants:
         raise HTTPException(404, "Plant not found or archived")
     plant = dict(plants[0])
 
+    # The link decides. `plants.species` is whatever the member typed, so
+    # looking it up as a latin name failed for most plants.
+    column, value = (
+        ("id", plant["species_id"]) if plant["species_id"] is not None
+        else ("latin_name", plant["species"])
+    )
     species_rows = await db.execute_fetchall(
-        "SELECT common_name_nl, common_name_en, latin_name FROM plant_species WHERE latin_name = ?",
-        (plant["species"],),
+        f"SELECT common_name_nl, common_name_en, latin_name FROM plant_species WHERE {column} = ?",
+        (value,),
     )
     if not species_rows:
-        raise HTTPException(404, f"Species '{plant['species']}' not found in catalog")
+        raise HTTPException(404, "This plant has no species link. Run \"Link plants to a species\" first")
     sp = dict(species_rows[0])
+    if not (sp["latin_name"] or "").strip():
+        raise HTTPException(409, "Its species has no latin name, which an icon is keyed on")
     name_nl = sp["common_name_nl"] or plant["name"] or derive_common_name(sp["latin_name"])
     latin = sp["latin_name"]
     base_id = await _icon_base_id(db, latin)
@@ -1357,17 +1395,7 @@ async def regenerate_plant_icon(
     except Exception as exc:
         raise HTTPException(500, f"R2 upload failed: {exc}")
 
-    for icon_id, form, variant_of, url in [
-        (base_id, "potted", None, potted_url),
-        (f"{base_id}_bare", "bare", base_id, bare_url),
-    ]:
-        await db.execute("DELETE FROM generated_icons WHERE id = ?", (icon_id,))
-        await db.execute(
-            "INSERT INTO generated_icons (id,name,sci,cat,form,variant_of,family,url,source) "
-            "VALUES (?,?,?,?,?,?,?,?,?)",
-            (icon_id, name_nl, latin, cat, form, variant_of, "", url, source),
-        )
-    await db.commit()
+    await _save_icon_rows(db, base_id, name_nl, latin, art, potted_url, bare_url)
 
     catalog = await load_catalog(db)
     valid_ids = {e["id"] for e in catalog}
@@ -1469,26 +1497,44 @@ async def backfill_names_preview(
     )
 
 
+class SpeciesPatch(BaseModel):
+    common_name_nl: str | None = None
+    common_name_en: str | None = None
+    latin_name: str | None = None
+
+
 @router.patch("/admin-panel/species/{species_id}")
 async def admin_patch_species(
     species_id: int,
-    body: dict,
+    body: SpeciesPatch,
     admin=Depends(require_admin),
     db=Depends(db_dep),
 ):
-    """Edit common_name_nl, common_name_en, and/or latin_name for a species."""
-    from fastapi import HTTPException
+    """Edit common_name_nl, common_name_en, and/or latin_name for a species.
 
-    allowed = {"common_name_nl", "common_name_en", "latin_name"}
-    updates = {k: v for k, v in body.items() if k in allowed}
+    A field sent empty is cleared, except the Dutch name, which every screen
+    falls back on."""
+    updates = {
+        k: (v or "").strip() or None
+        for k, v in body.model_dump(exclude_unset=True).items()
+    }
     if not updates:
         raise HTTPException(status_code=400, detail="No valid fields to update")
+    if "common_name_nl" in updates and updates["common_name_nl"] is None:
+        raise HTTPException(status_code=400, detail="The Dutch name cannot be empty")
 
-    row = await db.execute_fetchall("SELECT id FROM plant_species WHERE id = ?", (species_id,))
+    row = await db.execute_fetchall(
+        "SELECT latin_name FROM plant_species WHERE id = ?", (species_id,)
+    )
     if not row:
         raise HTTPException(status_code=404, detail="Species not found")
 
     set_clause = ", ".join(f"{k} = ?" for k in updates)
+    if "latin_name" in updates and updates["latin_name"] != row[0]["latin_name"]:
+        # Photo recognition embeds the latin name. Queue the species again, and
+        # give one that was switched off over a wrong name a new chance: the
+        # sync checks the name and switches it off again if it is still wrong.
+        set_clause += ", embedded_at = NULL, id_enabled = TRUE"
     await db.execute(
         f"UPDATE plant_species SET {set_clause}, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
         (*updates.values(), species_id),
@@ -1562,7 +1608,6 @@ async def admin_regenerate_species_thresholds(
     db=Depends(db_dep),
 ):
     """Re-run threshold generation for this species. Optionally propagate to linked plants."""
-    from fastapi import HTTPException
     from threshold_service import generate_thresholds
     import json as _json
 
@@ -1613,7 +1658,6 @@ async def admin_regenerate_species_fact(
     db=Depends(db_dep),
 ):
     """Re-run the bilingual interesting-fact generator for this species."""
-    from fastapi import HTTPException
     from species_service import generate_fact_for_species
     import json as _json
 
@@ -1668,8 +1712,6 @@ async def _repoint_species(db, source_id: int, target_id: int) -> None:
     Catalog images may still cascade: the target has its own and they can be
     fetched again.
     """
-    from services.db_transactions import database_transaction
-
     async with database_transaction(db):
         await db.execute(
             "UPDATE plants SET species_id = ?, updated_at = CURRENT_TIMESTAMP WHERE species_id = ?",
@@ -1711,7 +1753,6 @@ async def admin_merge_species(
     db=Depends(db_dep),
 ):
     """Repoint all plants from source species to target, then delete source."""
-    from fastapi import HTTPException
 
     if body.source_id == body.target_id:
         raise HTTPException(status_code=400, detail="Cannot merge a species into itself")
@@ -1754,7 +1795,6 @@ async def admin_household_detail(
     db=Depends(db_dep),
 ):
     """Household drill-down: accounts, maps, plants, and recent care log."""
-    from fastapi import HTTPException
 
     hh = await db.execute_fetchall(
         "SELECT id, name, CAST(created_at AS TEXT) as created_at FROM households WHERE id = ?",
@@ -1847,16 +1887,7 @@ async def _run_generate_icons(db, params: dict, on_progress) -> dict:
             await on_progress(i + 1, len(targets))
             continue
 
-        for icon_id, form, variant_of, url in [
-            (base_id, "potted", None, potted_url),
-            (f"{base_id}_bare", "bare", base_id, bare_url),
-        ]:
-            await db.execute("DELETE FROM generated_icons WHERE id = ?", (icon_id,))
-            await db.execute(
-                "INSERT INTO generated_icons (id,name,sci,cat,form,variant_of,family,url,source) "
-                "VALUES (?,?,?,?,?,?,?,?,?)",
-                (icon_id, name_nl, latin, art["cat"], form, variant_of, "", url, art["source"]),
-            )
+        await _save_icon_rows(db, base_id, name_nl, latin, art, potted_url, bare_url)
         generated.append({
             "id": row["id"], "name": name_nl, "latin": latin,
             "icon_id": base_id, "cat": art["cat"], "source": art["source"],
@@ -1905,18 +1936,32 @@ async def _run_backfill_thresholds(db, params: dict, on_progress) -> dict:
     from threshold_service import generate_thresholds as _gen_thresholds
 
     rows = await db.execute_fetchall(
-        "SELECT id, name, species FROM plants WHERE care_thresholds IS NULL AND is_active = 1"
+        """SELECT p.id, p.name, p.species, p.species_id, ps.care_thresholds AS known
+             FROM plants p LEFT JOIN plant_species ps ON ps.id = p.species_id
+            WHERE p.care_thresholds IS NULL AND p.is_active = 1 ORDER BY p.id"""
     )
     total = len(rows)
     await on_progress(0, total)
     succeeded = 0
     failures = []
+    # Same rule as adding a plant: what is known about the species is reused,
+    # and what is generated is kept there. One LLM call per species, not per plant.
+    known = {r["species_id"]: r["known"] for r in rows if r["species_id"] and r["known"]}
     for i, row in enumerate(rows):
+        species_id = row["species_id"]
         try:
-            thresholds = await _gen_thresholds(row["name"], row["species"])
+            thresholds_json = known.get(species_id)
+            if not thresholds_json:
+                thresholds_json = _json.dumps(await _gen_thresholds(row["name"], row["species"]))
+                if species_id:
+                    known[species_id] = thresholds_json
+                    await db.execute(
+                        "UPDATE plant_species SET care_thresholds = ? WHERE id = ?",
+                        (thresholds_json, species_id),
+                    )
             await db.execute(
                 "UPDATE plants SET care_thresholds = ? WHERE id = ?",
-                (_json.dumps(thresholds), row["id"]),
+                (thresholds_json, row["id"]),
             )
             succeeded += 1
         except Exception as exc:
@@ -1944,7 +1989,7 @@ async def _run_backfill_care_schedules(db, params: dict, on_progress) -> dict:
     # will not resurrect it (that was a deliberate choice), so counting it as
     # needing seeding made it a candidate that could never be satisfied.
     rows = await db.execute_fetchall(
-        """SELECT p.id, p.name, p.care_thresholds FROM plants p
+        """SELECT p.id, p.name, p.household_id, p.care_thresholds FROM plants p
            WHERE p.care_thresholds IS NOT NULL AND p.is_active = 1
            AND p.id NOT IN (
                SELECT DISTINCT plant_id FROM care_schedules WHERE care_type = 'water'
@@ -1953,12 +1998,14 @@ async def _run_backfill_care_schedules(db, params: dict, on_progress) -> dict:
     total = len(rows)
     await on_progress(0, total)
     seeded = 0
+    households: set[int] = set()
     failures: list[dict] = []
     for i, row in enumerate(rows):
         try:
             outcome = await _seed_care_schedules(db, row["id"], row["care_thresholds"])
             if outcome in ("created", "refined"):
                 seeded += 1
+                households.add(int(row["household_id"]))
             else:
                 # The seeder ran without error but made no schedule. This used
                 # to be counted as a success, which is why the pending count
@@ -1981,11 +2028,16 @@ async def _run_backfill_care_schedules(db, params: dict, on_progress) -> dict:
             logger.warning("Care schedule seed failed for plant %s: %s", row["id"], exc)
             failures.append({
                 "id": row["id"],
+                "name": row["name"],
                 "reason": "schedule_seed_failed",
                 "error": str(exc),
                 "hint": "Usually malformed care_thresholds — re-run Backfill thresholds first.",
             })
         await on_progress(i + 1, total)
+    # New watering tasks, outside a member's own request: tell their agendas.
+    for household_id in households:
+        forget_household_feeds(household_id)
+        outlook_sync.household_changed(household_id)
     return {"checked": total, "seeded": seeded, "skipped_details": failures}
 
 
@@ -2178,6 +2230,7 @@ async def _run_backfill_photo_embeddings(db, params: dict, on_progress) -> dict:
                         "id": row["id"], "name": row["plant_name"], "reason": "no_url",
                         "hint": "The photo row has no stored URL; nothing to fetch.",
                     })
+                    await on_progress(i + 1, total)
                     continue
                 resp = await client.get(url)
                 resp.raise_for_status()
@@ -2552,6 +2605,7 @@ async def admin_anchors(
         where=where,
         params=params,
         order_by=order_by,
+        tiebreak="u.id",
         limit=limit,
         offset=offset,
     )
@@ -2600,7 +2654,7 @@ async def admin_audit(
                   a.email as admin_email, a.name as admin_name
            FROM admin_audit_log al
            LEFT JOIN accounts a ON al.account_id = a.id
-           ORDER BY al.created_at DESC
+           ORDER BY al.created_at DESC, al.id DESC
            LIMIT ? OFFSET ?""",
         (limit, offset),
     )

@@ -148,3 +148,55 @@ class _null_ctx:
 
     async def __aexit__(self, *exc):
         return False
+
+
+@pytest.mark.asyncio
+async def test_the_outcome_is_written_on_a_fresh_connection(monkeypatch):
+    """The one a long job worked on may be dead by the time it finishes."""
+    opened: list[list[tuple]] = []
+
+    class _Conn(_FakeDb):
+        def __init__(self):
+            super().__init__()
+            self.writes: list[tuple] = []
+            opened.append(self.writes)
+
+        async def execute(self, sql, params=()):
+            self.writes.append((sql, params))
+
+    monkeypatch.setattr(job_runner, "get_db", lambda: _null_ctx(_Conn()))
+
+    async def lost(_db, _params, _on_progress):
+        raise ConnectionError("connection is closed")
+
+    await job_runner.start_job(_FakeDb(), {"account_id": 1}, "kind_a", {}, lost)
+    await asyncio.sleep(0.05)
+
+    assert len(opened) == 2
+    sql, params = opened[1][0]
+    assert "status = ?" in sql
+    assert params[0] == "failed" and "connection is closed" in params[2]
+
+
+@pytest.mark.asyncio
+async def test_a_double_tap_is_caught_while_the_first_is_being_saved(monkeypatch):
+    saving = asyncio.Event()
+
+    class _Slow(_FakeDb):
+        async def execute_fetchall(self, sql, params=()):
+            await saving.wait()
+            return await super().execute_fetchall(sql, params)
+
+    db = _Slow()
+    monkeypatch.setattr(job_runner, "get_db", lambda: _null_ctx(db))
+
+    async def quick(_db, _params, _on_progress):
+        return {}
+
+    first = asyncio.create_task(job_runner.start_job(db, {"account_id": 1}, "kind_a", {}, quick))
+    await asyncio.sleep(0)
+    assert job_runner.is_kind_running("kind_a") is True
+    saving.set()
+    await first
+    await asyncio.sleep(0.05)
+    assert job_runner.is_kind_running("kind_a") is False

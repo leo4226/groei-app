@@ -309,6 +309,7 @@ export interface AdminCoverage {
   plants: {
     active_total: number
     missing_species_link: number
+    missing_thresholds: number
     missing_species_link_rows: AdminCoveragePlantRow[]
   }
   species: {
@@ -399,15 +400,6 @@ export interface AdminBackfillNamesPreview {
   missing_latin: number
 }
 
-export interface AdminBackfillPlantTypesResult {
-  status?: string
-  found: number
-  updated: number
-  skipped: number
-  details?: Array<{ id: number; name: string; icon_key: string; plant_type: string }>
-  skipped_details?: AdminSkippedDetail[]
-}
-
 export interface AdminPlantRow {
   id: number
   name: string
@@ -434,6 +426,7 @@ export interface AdminHouseholdDetail {
 export interface AdminSpeciesRow {
   id: number
   common_name_nl: string
+  common_name_en: string | null
   latin_name: string | null
   has_thresholds: boolean
   has_latin_name: boolean
@@ -838,12 +831,9 @@ export const admin = {
   accounts:             ()           => api<AdminAccount[]>('GET', '/admin/accounts'),
   deleteAccount:        (id: number) => api<void>('DELETE', `/admin/accounts/${id}`),
   deleteAccounts:       (ids: number[]) => api<{status: string; account_ids: number[]; names: string[]; households_cleared: number}>('DELETE', '/admin/accounts/bulk', { body: { account_ids: ids } }),
-  backfillThresholds:   ()           => api<{ processed: number; succeeded: number; failed: number }>('POST', '/admin/backfill-thresholds'),
-  backfillCareSchedules:()           => api<{ checked: number; seeded: number }>('POST', '/admin/backfill-care-schedules'),
   thresholdsPreview:     ()           => api<{ active_total: number; missing_thresholds: number; has_thresholds: number }>('GET', '/admin/backfill-thresholds/preview'),
   photoEmbeddingsPreview: ()         => api<{ total_photos: number; missing_embedding: number; embedded: number; unanchored: number }>('GET', '/admin/photo-embeddings/preview'),
   schedulesPreview:      ()           => api<{ total_with_thresholds: number; missing_schedules: number; has_schedules: number }>('GET', '/admin/backfill-care-schedules/preview'),
-  backfillPlantTypes:    ()           => api<AdminBackfillPlantTypesResult>('POST', '/admin/backfill-plant-types'),
   backfillPlantTypesPreview: ()     => api<{ total_active_plants: number; missing_plant_type: number }>('GET', '/admin/backfill-plant-types/preview'),
 }
 
@@ -909,6 +899,8 @@ export const adminPanel = {
     api<AdminJob[]>('GET', '/admin-panel/jobs', { params: { limit: String(limit) } }),
   anchors: (params: AdminTableParams = {}) =>
     api<AdminPagedResponse<AdminAnchorRow>>('GET', '/admin-panel/anchors', { params: adminTableParams(params) }),
+  syncBioclip: () =>
+    api<{ status: string; requeued: number; embedded: number; skipped: number; failed: number }>('POST', '/admin-panel/bioclip/sync'),
   retractAnchor: (anchorId: number) =>
     api<{ ok: boolean; anchor_id: number }>('POST', `/admin-panel/anchors/${anchorId}/retract`),
 }
