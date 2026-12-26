@@ -1,8 +1,19 @@
 import json
+import logging
 
 import httpx
 
 from llm_config import LLM_API_KEY, LLM_CHAT_URL, LLM_MODEL
+
+logger = logging.getLogger(__name__)
+
+# LLM_MODEL reasons before it answers, and that thinking counts against
+# max_tokens. At 2000 it sometimes ran out before writing the JSON, which left
+# the plant without thresholds and on the default 7-day watering rhythm. A
+# ceiling, not a target: an answer that needs less still only costs less.
+MAX_TOKENS = 6000
+# More room to think also means a slower worst case than the old 60 s.
+TIMEOUT_S = 120
 
 _REQUIRED_KEYS = {
     "drought_mm_per_week",
@@ -41,7 +52,7 @@ async def _call_ai(prompt: str) -> dict | None:
     if not LLM_API_KEY:
         return None
 
-    async with httpx.AsyncClient(timeout=60) as client:
+    async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
         resp = await client.post(
             LLM_CHAT_URL,
             headers={
@@ -50,15 +61,19 @@ async def _call_ai(prompt: str) -> dict | None:
             },
             json={
                 "model": LLM_MODEL,
-                "max_tokens": 2000,
+                "max_tokens": MAX_TOKENS,
                 "messages": [{"role": "user", "content": prompt}],
             },
         )
 
     if resp.status_code != 200:
+        logger.warning("Threshold request failed with status %s", resp.status_code)
         return None
 
-    content = resp.json()["choices"][0]["message"].get("content")
+    choice = resp.json()["choices"][0]
+    if choice.get("finish_reason") == "length":
+        logger.warning("Threshold answer was cut off at max_tokens=%s", MAX_TOKENS)
+    content = choice["message"].get("content")
     if not content:
         return None
     raw = content.strip()
