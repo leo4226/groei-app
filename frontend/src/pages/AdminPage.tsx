@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import Glyph, { type GlyphName } from '../components/ui/Glyph'
 import {
   adminPanel, admin,
@@ -91,9 +91,13 @@ export default function AdminPage() {
   const [checking, setChecking] = useState(true)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const closeSidebar = useCallback(() => setSidebarOpen(false), [])
-  const handleNav = useCallback((s: Section) => { setSection(s); setSidebarOpen(false) }, [])
   const [email, setEmail] = useState('')
-  const [section, setSection] = useState<Section>('overview')
+  // In the URL, so a refresh stays here and "back" returns to the last section
+  // instead of leaving the admin.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const section = NAV.find(item => item.id === searchParams.get('section'))?.id ?? 'overview'
+  const setSection = useCallback((s: Section) => setSearchParams({ section: s }), [setSearchParams])
+  const handleNav = useCallback((s: Section) => { setSection(s); setSidebarOpen(false) }, [setSection])
 
   useEffect(() => {
     const token = localStorage.getItem('floreren-token')
@@ -574,16 +578,6 @@ function UsersView() {
   const [bulkConfirm, setBulkConfirm] = useState(false)
   const [selectedHousehold, setSelectedHousehold] = useState<{ id: number; name: string } | null>(null)
 
-  if (selectedHousehold) {
-    return (
-      <HouseholdDetailView
-        householdId={selectedHousehold.id}
-        householdName={selectedHousehold.name}
-        onBack={() => setSelectedHousehold(null)}
-      />
-    )
-  }
-
   useEffect(() => {
     let cancelled = false
     const params: AdminTableParams = { limit: PAGE_SIZE, offset, q: debouncedSearch, sort: sortState.sort, dir: sortState.dir }
@@ -603,9 +597,19 @@ function UsersView() {
     return () => { cancelled = true }
   }, [debouncedSearch, offset, sortState])
 
+  // A selection only ever covers the rows on screen. It used to survive a
+  // search or a page change, so "Delete selected" took accounts out of sight.
+  const clearSelection = () => { setSelectedIds(new Set()); setBulkConfirm(false) }
+
   function handleSearch(value: string) {
     setSearch(value)
     setOffset(0)
+    clearSelection()
+  }
+
+  function handleOffset(value: number) {
+    setOffset(value)
+    clearSelection()
   }
 
   function handleSort(sortKey: string) {
@@ -614,6 +618,7 @@ function UsersView() {
       dir: nextSortDir(current, sortKey, sortKey === 'created_at' ? 'desc' : 'asc'),
     }))
     setOffset(0)
+    clearSelection()
   }
 
   async function handleDelete(id: number) {
@@ -672,6 +677,17 @@ function UsersView() {
     })
   }
 
+  // After every hook: returning earlier crashed the page (React error 300).
+  if (selectedHousehold) {
+    return (
+      <HouseholdDetailView
+        householdId={selectedHousehold.id}
+        householdName={selectedHousehold.name}
+        onBack={() => setSelectedHousehold(null)}
+      />
+    )
+  }
+
   return (
     <div>
       <PageHeader title="Users" sub={`${users ? total : '…'} accounts across all households`} />
@@ -688,7 +704,7 @@ function UsersView() {
           bulkConfirm ? (
             <span style={{ display: 'flex', gap: 6, alignItems: 'center', marginLeft: 'auto', flexWrap: 'wrap' }}>
               <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9, color: 'var(--color-overdue)' }}>
-                Delete {selectedIds.size} account{selectedIds.size > 1 ? 's' : ''} and all data?
+                Delete {pageRows.filter(u => selectedIds.has(u.id)).map(u => u.name).join(', ')}? A household goes too once nobody is left in it.
               </span>
               <button onClick={handleBulkDelete} disabled={bulkDeleting}
                 style={{ background: 'var(--color-overdue)', color: '#fff', border: 'none', borderRadius: 4, padding: '4px 12px', fontFamily: 'var(--font-mono)', fontSize: 9, cursor: 'pointer' }}>
@@ -767,7 +783,7 @@ function UsersView() {
                     {!isAdmin && (
                       confirmId === u.id ? (
                         <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9, color: 'var(--color-overdue)' }}>Delete all data?</span>
+                          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9, color: 'var(--color-overdue)' }}>Delete? The household goes too if nobody is left in it.</span>
                           <button onClick={() => handleDelete(u.id)} disabled={deletingId === u.id}
                             style={{ background: 'var(--color-overdue)', color: '#fff', border: 'none', borderRadius: 4, padding: '3px 8px', fontFamily: 'var(--font-mono)', fontSize: 9, cursor: 'pointer' }}>
                             {deletingId === u.id ? '…' : 'Yes'}
@@ -790,7 +806,7 @@ function UsersView() {
             })}
           </AdminTable>
           {pageRows.length === 0 && <div style={{ padding: '20px 18px', fontFamily: 'var(--font-heading)', fontStyle: 'italic', fontSize: 13, color: 'var(--color-text-muted)', textAlign: 'center' }}>No accounts found.</div>}
-          <PaginationFooter total={total} limit={PAGE_SIZE} offset={offset} onOffsetChange={setOffset} loading={loading} />
+          <PaginationFooter total={total} limit={PAGE_SIZE} offset={offset} onOffsetChange={handleOffset} loading={loading} />
         </SectionCard>
       )}
     </div>
@@ -998,13 +1014,14 @@ function PlantsView() {
   )
 }
 
-function SpeciesEditPanel({ species: initial, allSpecies, onSaved, onClose }: {
+function SpeciesEditPanel({ species: initial, onSaved, onMerged, onClose }: {
   species: AdminSpeciesRow
-  allSpecies: AdminSpeciesRow[]
+  onMerged: (message: string) => void
   onSaved: (updated: Partial<AdminSpeciesRow>) => void
   onClose: () => void
 }) {
   const [commonName, setCommonName] = useState(initial.common_name_nl)
+  const [englishName, setEnglishName] = useState(initial.common_name_en ?? '')
   const [latinName, setLatinName] = useState(initial.latin_name ?? '')
   const [saving, setSaving] = useState(false)
   const [saveMsg, setSaveMsg] = useState('')
@@ -1021,7 +1038,23 @@ function SpeciesEditPanel({ species: initial, allSpecies, onSaved, onClose }: {
   const [mergeRunning, setMergeRunning] = useState(false)
   const [mergeMsg, setMergeMsg] = useState('')
 
-  const otherSpecies = allSpecies.filter(s => s.id !== initial.id)
+  // Searched in the whole catalog. The list used to hold only the species on
+  // the current table page, so a duplicate on another page could not be picked.
+  const [mergeSearch, setMergeSearch] = useState('')
+  const debouncedMergeSearch = useDebouncedValue(mergeSearch.trim(), SEARCH_DEBOUNCE_MS)
+  const [mergeOptions, setMergeOptions] = useState<AdminSpeciesRow[]>([])
+  useEffect(() => {
+    setMergeTarget('')
+    setMergeConfirm(false)
+    if (debouncedMergeSearch.length < 2) { setMergeOptions([]); return }
+    let cancelled = false
+    adminPanel.species({ limit: 50, offset: 0, q: debouncedMergeSearch })
+      .then(data => { if (!cancelled) setMergeOptions(data.rows) })
+      .catch(e => { if (!cancelled) setMergeMsg('✗ ' + (e instanceof Error ? e.message : 'Search failed')) })
+    return () => { cancelled = true }
+  }, [debouncedMergeSearch])
+
+  const otherSpecies = mergeOptions.filter(s => s.id !== initial.id)
   const mergeTargetObj = otherSpecies.find(s => String(s.id) === mergeTarget)
 
   async function handleSave() {
@@ -1030,10 +1063,11 @@ function SpeciesEditPanel({ species: initial, allSpecies, onSaved, onClose }: {
     try {
       const updated = await adminPanel.patchSpecies(initial.id, {
         common_name_nl: commonName.trim(),
-        latin_name: latinName.trim() || undefined,
+        common_name_en: englishName.trim(),
+        latin_name: latinName.trim(),
       })
       setSaveMsg('✓ Saved')
-      onSaved({ common_name_nl: updated.common_name_nl ?? undefined, latin_name: updated.latin_name ?? undefined })
+      onSaved({ common_name_nl: updated.common_name_nl ?? '', common_name_en: updated.common_name_en, latin_name: updated.latin_name })
     } catch (e) {
       setSaveMsg('✗ ' + (e instanceof Error ? e.message : 'Save failed'))
     } finally {
@@ -1074,8 +1108,7 @@ function SpeciesEditPanel({ species: initial, allSpecies, onSaved, onClose }: {
     setMergeMsg('')
     try {
       const r = await adminPanel.mergeSpecies(initial.id, mergeTargetObj.id)
-      setMergeMsg(`✓ Merged — ${r.plants_moved} plant${r.plants_moved !== 1 ? 's' : ''} moved to "${r.target_name}". This species is now deleted.`)
-      onClose()
+      onMerged(`✓ Merged "${r.source_name}" into "${r.target_name}" — ${r.plants_moved} plant${r.plants_moved !== 1 ? 's' : ''} moved`)
     } catch (e) {
       setMergeMsg('✗ ' + (e instanceof Error ? e.message : 'Merge failed'))
       setMergeRunning(false)
@@ -1122,6 +1155,10 @@ function SpeciesEditPanel({ species: initial, allSpecies, onSaved, onClose }: {
           <div>
             <label style={labelStyle}>Common name (NL)</label>
             <input value={commonName} onChange={e => setCommonName(e.target.value)} style={inputStyle} />
+          </div>
+          <div>
+            <label style={labelStyle}>Common name (EN)</label>
+            <input value={englishName} onChange={e => setEnglishName(e.target.value)} style={inputStyle} />
           </div>
           <div>
             <label style={labelStyle}>Latin name</label>
@@ -1173,12 +1210,17 @@ function SpeciesEditPanel({ species: initial, allSpecies, onSaved, onClose }: {
           <p style={{ fontFamily: 'var(--font-heading)', fontStyle: 'italic', fontSize: 12, color: 'var(--color-text-soft)', margin: 0, lineHeight: 1.5 }}>
             Move all {initial.plant_count} plants to the target species, then delete this one. Irreversible.
           </p>
+          <input value={mergeSearch} onChange={e => { setMergeSearch(e.target.value); setMergeMsg('') }}
+            placeholder="Search the species to merge into…" style={inputStyle} />
           <select
             value={mergeTarget}
+            disabled={otherSpecies.length === 0}
             onChange={e => { setMergeTarget(e.target.value); setMergeConfirm(false); setMergeMsg('') }}
             style={{ ...inputStyle, fontFamily: 'var(--font-body)', cursor: 'pointer' }}
           >
-            <option value="">— pick target species —</option>
+            <option value="">
+              {debouncedMergeSearch.length >= 2 && otherSpecies.length === 0 ? '— nothing found —' : '— pick target species —'}
+            </option>
             {otherSpecies.map(s => (
               <option key={s.id} value={String(s.id)}>
                 {s.common_name_nl}{s.latin_name ? ` (${s.latin_name})` : ''}
@@ -1221,6 +1263,8 @@ function SpeciesView() {
   const [sortState, setSortState] = useState<SortState>({ sort: 'common_name', dir: 'asc' })
   const [offset, setOffset] = useState(0)
   const [editingSpecies, setEditingSpecies] = useState<AdminSpeciesRow | null>(null)
+  const [reload, setReload] = useState(0)
+  const [mergedMsg, setMergedMsg] = useState('')
 
   useEffect(() => {
     let cancelled = false
@@ -1239,7 +1283,7 @@ function SpeciesView() {
       })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [debouncedSearch, filter, offset, sortState])
+  }, [debouncedSearch, filter, offset, sortState, reload])
 
   function handleSearch(value: string) {
     setSearch(value)
@@ -1289,6 +1333,8 @@ function SpeciesView() {
         ]}
       />
 
+      {mergedMsg && <p role="status" style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--color-primary)', margin: '0 0 12px' }}>{mergedMsg}</p>}
+
       {err && <ErrorMsg msg={err} />}
       {loading && !species && !err && <Loading />}
 
@@ -1331,8 +1377,8 @@ function SpeciesView() {
       {editingSpecies && (
         <SpeciesEditPanel
           species={editingSpecies}
-          allSpecies={rows}
           onSaved={updated => handleSaved(editingSpecies.id, updated)}
+          onMerged={message => { setEditingSpecies(null); setMergedMsg(message); setReload(n => n + 1) }}
           onClose={() => setEditingSpecies(null)}
         />
       )}
@@ -1430,7 +1476,7 @@ function JobProgressBar({ done, total, status, startedAt, queuePosition = 0 }: {
   if (status === 'queued') {
     return (
       <div style={{ marginTop: 10, fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--color-text-muted)' }}>
-        waiting — {queuePosition} job{queuePosition === 1 ? '' : 's'} ahead of it
+        waiting its turn{queuePosition > 0 ? ` — ${queuePosition} job${queuePosition === 1 ? '' : 's'} ahead when it was added` : ''}
       </div>
     )
   }
@@ -1611,7 +1657,7 @@ function RecentJobsCard({ jobs, loading }: { jobs: AdminJob[] | null; loading: b
                   <span style={{ color: 'var(--color-text-muted)' }}>{j.progress_done}/{j.progress_total}</span>
                 )}
                 <span style={{ color: 'var(--color-text-muted)', flexShrink: 0 }}>
-                  {new Date(j.created_at).toLocaleTimeString('nl', { hour: '2-digit', minute: '2-digit' })}
+                  {new Date(j.created_at).toLocaleString('nl', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
                 </span>
               </div>
               {(j.status === 'completed' || j.status === 'failed' || j.status === 'interrupted') && (
@@ -1656,6 +1702,24 @@ function CoverageView() {
       .then(setCoverage)
       .catch(e => setErr(e instanceof Error ? e.message : 'Failed to load coverage'))
   }, [])
+
+  const [syncing, setSyncing] = useState(false)
+  const [syncMsg, setSyncMsg] = useState('')
+  async function handleSync() {
+    setSyncing(true)
+    setSyncMsg('')
+    try {
+      const r = await adminPanel.syncBioclip()
+      setSyncMsg(r.status === 'worker_unavailable'
+        ? '✗ The BioCLIP worker is not reachable'
+        : `✓ ${r.embedded} added · ${r.skipped} skipped · ${r.failed} failed`)
+      await refetch()
+    } catch (e) {
+      setSyncMsg(`✗ ${e instanceof Error ? e.message : 'Failed'}`)
+    } finally {
+      setSyncing(false)
+    }
+  }
 
   // Re-pull coverage counts whenever a fix job finishes so the gaps shrink live.
   const { getJob, runJob, busy } = useKindJobs(() => { refetch() })
@@ -1740,8 +1804,8 @@ function CoverageView() {
                   label={`Missing facts: ${missingFacts} (NL ${s.missing_facts_nl} · EN ${s.missing_facts_en})`}
                   params={{ scope: 'all', map_only: false, limit: 500 }} />
                 <FixCard kind="backfill_thresholds" title="Fill care thresholds"
-                  count={s.missing_thresholds}
-                  label={`Species missing thresholds: ${s.missing_thresholds}`}
+                  count={coverage.plants.missing_thresholds}
+                  label={`Active plants missing thresholds: ${coverage.plants.missing_thresholds}`}
                   params={{}} />
                 <FixCard kind="generate_icons" title="Generate missing icons"
                   count={coverage.icons.active_missing_icon}
@@ -1799,6 +1863,12 @@ function CoverageView() {
               <p style={{ margin: '0 0 10px', color: 'var(--color-text-soft)' }}>
                 {coverage.bioclip.db_species_missing_from_bioclip} database species are missing from the loaded BioCLIP embeddings; {coverage.bioclip.active_plants_missing_from_bioclip} active plants depend on those species.
               </p>
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
+                <button onClick={handleSync} disabled={syncing} style={fixBtnStyle(syncing)}>
+                  {syncing ? 'Syncing…' : 'Sync now'}
+                </button>
+                {syncMsg && <span role="status" style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: syncMsg.startsWith('✓') ? 'var(--color-primary)' : 'var(--color-overdue)' }}>{syncMsg}</span>}
+              </div>
               {coverage.bioclip.missing_species_rows.length > 0 && (
                 <AdminTable heads={['Species', 'Latin name']}>
                   {coverage.bioclip.missing_species_rows.map(s => (
@@ -1860,6 +1930,7 @@ function CoverageView() {
 function ManualNameFixesPanel() {
   type IncompleteSpecies = { id: number; common_name_nl: string | null; common_name_en: string | null; latin_name: string | null; missing_nl: boolean; missing_en: boolean; missing_latin: boolean; active_count?: number }
   const [incomplete, setIncomplete] = useState<IncompleteSpecies[] | null>(null)
+  const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(false)
   const [err, setErr] = useState('')
   const [editingId, setEditingId] = useState<number | null>(null)
@@ -1869,7 +1940,7 @@ function ManualNameFixesPanel() {
     setLoading(true)
     setErr('')
     adminPanel.incompleteSpeciesNames(100)
-      .then(data => setIncomplete(data.species))
+      .then(data => { setIncomplete(data.species); setTotal(data.total) })
       .catch(e => setErr(e instanceof Error ? e.message : 'Failed to load'))
       .finally(() => setLoading(false))
   }, [])
@@ -1888,6 +1959,7 @@ function ManualNameFixesPanel() {
   }
 
   const saveEdit = async (speciesId: number) => {
+    setErr('')
     try {
       const updates: Record<string, string> = {}
       if (editValues.nl) updates.common_name_nl = editValues.nl
@@ -1905,15 +1977,15 @@ function ManualNameFixesPanel() {
     }
   }
 
-  if (err) return <ErrorMsg msg={err} />
-  if (loading) return <Loading />
-  if (!incomplete) return null
+  if (!incomplete) return err ? <ErrorMsg msg={err} /> : loading ? <Loading /> : null
 
   return (
     <div>
       <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--color-text-muted)', marginBottom: 12 }}>
-        {incomplete.length} species need name fixes
+        {total} species need name fixes{total > incomplete.length ? ` — the ${incomplete.length} most used are listed` : ''}
       </div>
+      {/* Beside the form, not instead of it: a failed save must not eat what was typed. */}
+      {err && <ErrorMsg msg={err} />}
       {incomplete.length === 0 ? (
         <p style={{ color: 'var(--color-text-muted)', fontSize: 13 }}>All species have complete localized names ✓</p>
       ) : (
@@ -2075,11 +2147,11 @@ function ToolsView() {
   const [recentLoading, setRecentLoading] = useState(true)
 
   const { getJob, runJob, busy, anyRunning } = useKindJobs(kind => {
+    loadPreviews()
     if (kind === 'generate_icons') setIconRefresh(n => n + 1)
     if (kind === 'backfill_facts') setFactsRefresh(n => n + 1)
     if (kind === 'backfill_names') setNamesRefresh(n => n + 1)
     if (kind === 'backfill_species') {
-      adminPanel.backfillSpeciesPreview().then(setSpLink).catch(() => {})
       // Linking a plant to a species is what unblocks icon generation for it,
       // so refresh the icon card's "cannot reach" list too.
       setIconRefresh(n => n + 1)
@@ -2087,13 +2159,19 @@ function ToolsView() {
     adminPanel.listJobs(20).then(setRecentJobs).catch(() => {})
   })
 
-  useEffect(() => {
+  // Again after every job: the "N plants need…" lines kept the count from
+  // before the run, which read as if it had done nothing.
+  function loadPreviews() {
     admin.thresholdsPreview().then(setTp).catch(() => {})
     admin.schedulesPreview().then(setSp).catch(() => {})
     admin.photoEmbeddingsPreview().then(setPe).catch(() => {})
     adminPanel.photoThumbnailsPreview().then(setPt).catch(() => {})
     admin.backfillPlantTypesPreview().then(setPp).catch(() => {})
     adminPanel.backfillSpeciesPreview().then(setSpLink).catch(() => {})
+  }
+
+  useEffect(() => {
+    loadPreviews()
     adminPanel.listJobs(20).then(j => { setRecentJobs(j); setRecentLoading(false) }).catch(() => setRecentLoading(false))
   }, [])
 

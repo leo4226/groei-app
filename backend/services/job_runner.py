@@ -23,6 +23,8 @@ _log = logging.getLogger(__name__)
 
 #: job_id → kind, for everything accepted and not yet finished (queued or running).
 _pending: dict[int, str] = {}
+#: Kinds accepted but still waiting for their row: a double tap lands here.
+_starting: set[str] = set()
 #: The job the worker is executing right now, if any.
 _current: tuple[int, str] | None = None
 
@@ -68,43 +70,50 @@ async def start_job(db, account: dict, kind: str, params: dict | None, runner_fn
     # Everything already accepted and unfinished is ahead of this one.
     position = len(_pending)
 
-    rows = await db.execute_fetchall(
-        "INSERT INTO admin_jobs (account_id, kind, params, status) VALUES (?, ?, ?, ?) RETURNING id",
-        (account_id, kind, params_json, "queued" if position else "pending"),
-    )
-    job_id = int(rows[0]["id"])
-
-    _pending[job_id] = kind
+    _starting.add(kind)
+    try:
+        rows = await db.execute_fetchall(
+            "INSERT INTO admin_jobs (account_id, kind, params, status) VALUES (?, ?, ?, ?) RETURNING id",
+            (account_id, kind, params_json, "queued" if position else "pending"),
+        )
+        job_id = int(rows[0]["id"])
+        _pending[job_id] = kind
+    finally:
+        _starting.discard(kind)
     queue.put_nowait((job_id, kind, runner_fn, params or {}))
     return {"job_id": job_id, "queue_position": position}
 
 
 async def _run_job(job_id: int, kind: str, runner_fn: Callable, params: dict) -> None:
-    async with get_db() as db:
-        await db.execute(
-            "UPDATE admin_jobs SET status = 'running', updated_at = NOW() WHERE id = ?",
-            (job_id,),
-        )
-
-        async def on_progress(done: int, total: int) -> None:
+    result_json: str | None = None
+    error: str | None = None
+    try:
+        async with get_db() as db:
             await db.execute(
-                "UPDATE admin_jobs SET progress_done = ?, progress_total = ?, updated_at = NOW() WHERE id = ?",
-                (done, total, job_id),
+                "UPDATE admin_jobs SET status = 'running', updated_at = NOW() WHERE id = ?",
+                (job_id,),
             )
 
-        try:
+            async def on_progress(done: int, total: int) -> None:
+                await db.execute(
+                    "UPDATE admin_jobs SET progress_done = ?, progress_total = ?, updated_at = NOW() WHERE id = ?",
+                    (done, total, job_id),
+                )
+
             result = await runner_fn(db, params, on_progress)
             result_json = json.dumps(result, ensure_ascii=False) if result is not None else None
-            await db.execute(
-                "UPDATE admin_jobs SET status = 'completed', result = ?, updated_at = NOW() WHERE id = ?",
-                (result_json, job_id),
-            )
-        except Exception as exc:
-            _log.exception("Job %s/%d failed: %s", kind, job_id, exc)
-            await db.execute(
-                "UPDATE admin_jobs SET status = 'failed', error = ?, updated_at = NOW() WHERE id = ?",
-                (str(exc)[:2000], job_id),
-            )
+    except Exception as exc:  # noqa: BLE001 — recorded on the job, below
+        _log.exception("Job %s/%d failed: %s", kind, job_id, exc)
+        error = str(exc)[:2000] or type(exc).__name__
+
+    # On its own connection. A long run can lose the one it worked on, and
+    # writing the outcome over that same dead connection failed too: the panel
+    # then showed the job as running until the next deploy.
+    async with get_db() as db:
+        await db.execute(
+            "UPDATE admin_jobs SET status = ?, result = ?, error = ?, updated_at = NOW() WHERE id = ?",
+            ("failed" if error else "completed", result_json, error, job_id),
+        )
 
 
 def is_kind_running(kind: str) -> bool:
@@ -113,7 +122,7 @@ def is_kind_running(kind: str) -> bool:
     Still per-kind: running the same backfill twice at once is always a mistake,
     and queueing a duplicate would just do the same work twice in a row.
     """
-    return kind in _pending.values()
+    return kind in _starting or kind in _pending.values()
 
 
 def queue_depth() -> int:

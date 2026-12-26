@@ -24,15 +24,18 @@ async def test_backfill_plant_types_uses_active_scope_and_explains_stale_icons(
     async def _catalog(_db, **_kw):
         return [{"id": "basil", "cat": "herb"}]
 
-    monkeypatch.setattr("routers.admin.load_catalog", _catalog)
+    monkeypatch.setattr("services.icon_catalog.load_catalog", _catalog)
 
     preview = await client.get("/api/admin/backfill-plant-types/preview", headers=auth_header)
     assert preview.status_code == 200, preview.text
     assert preview.json()["missing_plant_type"] == 2
 
-    res = await client.post("/api/admin/backfill-plant-types", headers=auth_header)
-    assert res.status_code == 200, res.text
-    body = res.json()
+    async def _progress(_done, _total):
+        pass
+
+    from routers.admin_panel import _run_backfill_plant_types
+
+    body = await _run_backfill_plant_types(seeded_db, {}, _progress)
 
     assert body["found"] == 2
     assert body["updated"] == 1
@@ -45,8 +48,8 @@ async def test_backfill_plant_types_uses_active_scope_and_explains_stale_icons(
             "id": 102,
             "name": "Mystery active",
             "icon_key": "ghost_icon",
-            "reason": "icon_key_not_in_manifest",
-            "message": "Icon key is not present in the icon manifest",
+            "reason": "icon_key_not_in_catalog",
+            "message": "Icon key is not present in the icon catalog",
         }
     ]
 
