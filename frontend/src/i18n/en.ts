@@ -1771,6 +1771,10 @@ export const en: Translations = {
     bulkArchiveBtn: (n) => `Archive (${n})`,
     bulkArchiveConfirm: (n) => n === 1 ? 'Are you sure you want to remove 1 plant?' : `Are you sure you want to remove ${n} plants?`,
     renameHint: 'Rename',
+    renameFailed: 'Renaming failed. Please try again.',
+    bulkArchiveFailed: 'Archiving failed. Please try again.',
+    closeFilters: 'Close filters',
+    closeFact: 'Close fact',
     recentCare: 'Recent care',
   },
 

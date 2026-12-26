@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, lazy, Suspense } from 'react'
 import { Routes, Route, Navigate, useNavigate, useLocation, useParams } from 'react-router-dom'
+import { useScrollMemory } from './hooks/useScrollMemory'
 import { useFloreren } from './store/useFloreren'
 import { LanguageProvider } from './context/LanguageContext'
 import BottomNav from './components/BottomNav'
@@ -248,6 +249,7 @@ export default function App() {
   }, [])
 
   const mainRef = useRef<HTMLElement>(null)
+  useScrollMemory(mainRef)
   const pullRefreshEnabled = PULL_REFRESH_ROUTES.has(location.pathname)
 
   // AddPlant keys off `location.state.from`; without it it shows the

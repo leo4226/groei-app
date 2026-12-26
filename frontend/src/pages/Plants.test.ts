@@ -47,7 +47,7 @@ vi.mock('../store/useFloreren', () => ({
 }))
 
 vi.mock('../api/client', () => ({
-  icons: { catalog: vi.fn().mockResolvedValue([]) },
+  icons: { catalog: vi.fn().mockResolvedValue([]), loaded: () => [] },
   alerts: { summary: vi.fn().mockResolvedValue({ plant_ids_with_alerts: [] }) },
 }))
 

@@ -1770,6 +1770,10 @@ export type Translations = {
     bulkArchiveBtn: (n: number) => string   // "Archiveer (2)"
     bulkArchiveConfirm: (n: number) => string  // confirm dialog text
     renameHint: string                // aria-label for rename button
+    renameFailed: string
+    bulkArchiveFailed: string
+    closeFilters: string
+    closeFact: string
     recentCare: string                // "Recent care" — recent-care feed header
   }
 

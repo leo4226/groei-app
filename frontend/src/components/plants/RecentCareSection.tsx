@@ -29,8 +29,10 @@ export default function RecentCareSection() {
   const [open, setOpen] = useState(false)
 
   useEffect(() => {
-    if (recentLog.length === 0) loadRecentLog()
-  }, [recentLog, loadRecentLog])
+    // Once per visit. An empty answer is an answer: asking again whenever the
+    // list is empty kept a household without care history asking forever.
+    if (useFloreren.getState().recentLog.length === 0) loadRecentLog()
+  }, [loadRecentLog])
 
   const entries = recentLog
   if (entries.length === 0) return null
