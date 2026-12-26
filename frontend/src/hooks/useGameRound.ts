@@ -29,17 +29,28 @@ export function useGameRound(code: string | undefined) {
   /** The round that was on screen when the camera opened. */
   const shotRoundRef = useRef(-1)
   const timerRef = useRef<number | undefined>(undefined)
+  const finishedRef = useRef(false)
+
+  /** Where a player ends up after a verdict: the clue, or the leaderboard. */
+  const base = useCallback((): GameStep => (finishedRef.current ? 'done' : 'round'), [])
 
   const leaveVerdictSoon = useCallback(() => {
     window.clearTimeout(timerRef.current)
     timerRef.current = window.setTimeout(
-      () => setStep((prev) => (prev === 'result' ? 'round' : prev)), VERDICT_MS)
-  }, [])
+      () => setStep((prev) => (prev === 'result' ? base() : prev)), VERDICT_MS)
+  }, [base])
 
   const apply = useCallback((s: GameState) => {
     setState(s)
     setLost(false)
-    if (s.session.status === 'finished') { setStep('done'); return }
+    if (s.session.status === 'finished') {
+      if (finishedRef.current) return
+      finishedRef.current = true
+      // The answer that ends the last round is read before the leaderboard.
+      setStep((prev) => (prev === 'result' || prev === 'analyzing' ? prev : 'done'))
+      leaveVerdictSoon()
+      return
+    }
     if (s.session.status !== 'active' || s.session.current_round === roundRef.current) return
     roundRef.current = s.session.current_round
     // "Too late" is about the round that just ended, so it has to outlive it.
@@ -91,10 +102,10 @@ export function useGameRound(code: string | undefined) {
     try {
       setResult({ round, answer: await send() })
       setStep((prev) => (prev === 'done' ? prev : 'result'))
-      if (round !== roundRef.current) leaveVerdictSoon()
+      if (round !== roundRef.current || finishedRef.current) leaveVerdictSoon()
     } catch (e) {
       const status = statusOf(e)
-      setStep((prev) => (prev === 'done' ? prev : 'round'))
+      setStep(base())
       // 400: already found, or the game just ended. The poll shows which.
       if (status !== 400) setNotice(status === 409 ? 'late' : 'failed')
     } finally {
@@ -108,7 +119,7 @@ export function useGameRound(code: string | undefined) {
     result: result?.answer ?? null,
     resultRound: result?.round ?? -1,
     setNotice,
-    toRound: () => setStep('round'),
+    toRound: () => setStep(base()),
     openCamera: () => {
       shotRoundRef.current = roundRef.current
       setNotice(null)
