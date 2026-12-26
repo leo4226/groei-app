@@ -127,6 +127,21 @@ describe('IntegrationTokensSettings', () => {
     expect(button(container, 'Create token').disabled).toBe(true)
   })
 
+  it('asks before revoking a token', async () => {
+    vi.mocked(integrations.revoke).mockResolvedValue(undefined)
+    await render()
+    await act(async () => {
+      button(container, 'Revoke').click()
+      await flush()
+    })
+    expect(integrations.revoke).not.toHaveBeenCalled()
+    await act(async () => {
+      button(document.querySelector('[role="alertdialog"], [role="dialog"]') as HTMLElement, 'Revoke').click()
+      await flush()
+    })
+    expect(integrations.revoke).toHaveBeenCalledTimes(1)
+  })
+
   it('is read-only for viewers', async () => {
     await render(false)
     expect(button(container, 'Create token').disabled).toBe(true)

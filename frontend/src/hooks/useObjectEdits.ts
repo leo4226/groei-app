@@ -30,8 +30,9 @@ export function useObjectEdits(mapId: number | null, onFailed: () => void) {
     clearTimeout(entry.timer)
     waiting.current.delete(objectId)
     const { map_x, map_y, ...rest } = entry.change
-    queueLayoutSave(async () => {
+    queueLayoutSave(async (late) => {
       if (map_x != null && map_y != null) await client.objects.setPosition(objectId, { map_x, map_y })
+      late.throwIfAborted()
       if (Object.keys(rest).length > 0) await client.objects.update(objectId, rest)
     }).then(() => {
       const before = saved.current.get(objectId)

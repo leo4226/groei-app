@@ -12,6 +12,18 @@ EXTRA_SCHEMA = """
     ALTER TABLE maps ADD COLUMN created_at TEXT;
     ALTER TABLE maps ADD COLUMN bearing REAL;
     ALTER TABLE maps ADD COLUMN thumbnail_file TEXT;
+    ALTER TABLE maps ADD COLUMN canvas_data TEXT;
+
+    CREATE TABLE plant_discoveries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, account_id INTEGER, household_id INTEGER,
+        species_id INTEGER, common_name TEXT, latin_name TEXT, thumbnail_url TEXT,
+        notes TEXT, location_lat REAL, location_lon REAL, place_name TEXT,
+        country_code TEXT, discovered_at TEXT
+    );
+    CREATE TABLE weed_sightings (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, weed_id INTEGER, map_id INTEGER,
+        map_x REAL, map_y REAL, notes TEXT, photo_url TEXT, sighted_at TEXT
+    );
 
     CREATE TABLE objects (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -169,6 +181,40 @@ async def test_export_json_is_scoped_to_household(client, export_db, auth_header
 
     assert 'Foreign fern' not in str(body)
     assert 'Foreign pot' not in str(body)
+    assert 'foreign' not in str(body)
+
+
+@pytest.mark.asyncio
+async def test_export_holds_the_layout_and_everything_added_to_the_garden(
+    client, export_db, auth_header,
+):
+    """An owner is sent here before deleting the household, so what is missing
+    from the file is gone for good. The drawn layout used to be missing."""
+    await export_db.executescript("""
+        UPDATE maps SET canvas_data = '{"zones":[{"id":"own-bed"}]}' WHERE id = 1;
+        UPDATE maps SET canvas_data = '{"zones":[{"id":"foreign-bed"}]}' WHERE id = 2;
+        UPDATE plants SET quantity = 3, substrate = 'bark' WHERE id = 1;
+        INSERT INTO accounts (id, household_id, email, name, password_hash, role)
+        VALUES (3, 1, 'member@example.com', 'Member', 'x', 'editor');
+        INSERT INTO plant_placements (plant_id, map_id, map_x, map_y)
+        VALUES (1, 1, 5, 6), (2, 2, 7, 8);
+        INSERT INTO plant_discoveries (account_id, household_id, common_name)
+        VALUES (1, 1, 'own find'), (3, 1, 'find of another member'), (2, 2, 'foreign find');
+        INSERT INTO weed_sightings (weed_id, map_id, map_x, map_y, notes)
+        VALUES (1, 1, 1, 1, 'own weed'), (1, 2, 1, 1, 'foreign weed');
+    """)
+    await export_db.commit()
+
+    res = await client.get('/api/export', headers=auth_header)
+
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert 'own-bed' in body['maps'][0]['canvas_data']
+    assert (body['plants'][0]['quantity'], body['plants'][0]['substrate']) == (3, 'bark')
+    assert [p['map_x'] for p in body['plant_placements']] == [5]
+    # A find says where someone was, so another member's stays out.
+    assert [d['common_name'] for d in body['discoveries']] == ['own find']
+    assert [w['notes'] for w in body['weed_sightings']] == ['own weed']
     assert 'foreign' not in str(body)
 
 

@@ -3,6 +3,7 @@ import { useFloreren } from '../../store/useFloreren'
 import { useT } from '../../context/LanguageContext'
 import { auth, household, icons, type AccountMe } from '../../api/client'
 import { clearToken } from '../../api/auth'
+import { releasePush } from '../../utils/push'
 import type { PlantIcon } from '../../types'
 import Glyph from '../../components/ui/Glyph'
 import Avatar from '../../components/ui/Avatar'
@@ -47,6 +48,7 @@ export default function YouPanel({ me, theme, onThemeChange, onProfileSaved }: P
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
+  const [languageError, setLanguageError] = useState(false)
 
   const [pickerOpen, setPickerOpen] = useState(false)
   const [catalog, setCatalog] = useState<PlantIcon[]>([])
@@ -100,13 +102,23 @@ export default function YouPanel({ me, theme, onThemeChange, onProfileSaved }: P
       setSaved(true)
       setTimeout(() => setSaved(false), 2500)
       onProfileSaved?.(updated.name)
-      void useFloreren.getState().load()
+      void useFloreren.getState().load({ quiet: true })
     } catch (e) {
       // 409 is the one case worth naming: someone else already has this name.
       const status = (e as { status?: number }).status
       setSaveError(status === 409 ? t.settings.nameTakenError : t.settings.profileSaveError)
     } finally {
       setSaving(false)
+    }
+  }
+
+  async function changeLanguage(next: 'nl' | 'en') {
+    if (!activeUserId || next === language) return
+    setLanguageError(false)
+    try {
+      await updateUserLanguage(activeUserId, next)
+    } catch {
+      setLanguageError(true)
     }
   }
 
@@ -150,6 +162,7 @@ export default function YouPanel({ me, theme, onThemeChange, onProfileSaved }: P
       setAccountError(t.settings.logoutAllError)
       return
     }
+    await releasePush(false)
     // This token died with the rest; a full reload drops every cached store.
     clearToken()
     window.location.href = '/login'
@@ -184,6 +197,7 @@ export default function YouPanel({ me, theme, onThemeChange, onProfileSaved }: P
       setDeleting(false)
       return
     }
+    await releasePush(false)
     clearToken()
     window.location.href = '/login'
   }
@@ -277,7 +291,7 @@ export default function YouPanel({ me, theme, onThemeChange, onProfileSaved }: P
             return (
               <button
                 key={lang}
-                onClick={() => activeUserId && updateUserLanguage(activeUserId, lang)}
+                onClick={() => void changeLanguage(lang)}
                 className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-semibold transition-all active:scale-[0.97] ${
                   selected
                     ? 'bg-primary text-white shadow-sm'
@@ -292,6 +306,9 @@ export default function YouPanel({ me, theme, onThemeChange, onProfileSaved }: P
             )
           })}
         </div>
+        {languageError && (
+          <p className="mt-2 text-sm text-fiery-red" role="alert">{t.settings.profileSaveError}</p>
+        )}
       </div>
 
       {/* ── Theme ────────────────────────────────────────────────────────── */}

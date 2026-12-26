@@ -84,4 +84,41 @@ describe('NotificationsPanel', () => {
       expect.objectContaining({ muted_care_types: ['mist', 'water'] }),
     )
   })
+
+  function type(label: string): HTMLButtonElement {
+    return Array.from(container.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === label) as HTMLButtonElement
+  }
+
+  it('keeps every choice when several are tapped in a row', async () => {
+    const answers: Array<() => void> = []
+    vi.mocked(notifications.updatePrefs).mockImplementation((next) => (
+      new Promise((resolve) => { answers.push(() => resolve(next as never)) })
+    ))
+    await render()
+    await act(async () => { type('Water').click() })
+    await act(async () => { type('Repot check').click() })
+    // One save at a time: the second waits for the first.
+    expect(answers).toHaveLength(1)
+
+    await act(async () => { answers[0]() })
+    expect(type('Water').getAttribute('aria-pressed')).toBe('false')
+    expect(type('Repot check').getAttribute('aria-pressed')).toBe('false')
+    await act(async () => { answers[1]() })
+    expect(notifications.updatePrefs).toHaveBeenCalledTimes(2)
+    expect(notifications.updatePrefs).toHaveBeenLastCalledWith(
+      expect.objectContaining({ muted_care_types: ['mist', 'water', 'repot'] }),
+    )
+  })
+
+  it('goes back to what is stored when a save fails, and can save again', async () => {
+    vi.mocked(notifications.updatePrefs).mockRejectedValueOnce(new Error('offline'))
+    await render()
+    await act(async () => { type('Water').click() })
+    expect(type('Water').getAttribute('aria-pressed')).toBe('true')
+    await act(async () => { type('Repot check').click() })
+    expect(notifications.updatePrefs).toHaveBeenLastCalledWith(
+      expect.objectContaining({ muted_care_types: ['mist', 'repot'] }),
+    )
+  })
 })

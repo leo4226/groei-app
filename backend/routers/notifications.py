@@ -224,6 +224,31 @@ async def delete_push_subscription(
     return {"ok": True}
 
 
+@router.post("/push/subscription/status")
+async def push_subscription_status(
+    body: PushUnsubscribeIn,
+    db=Depends(db_dep),
+    account=Depends(get_current_account),
+):
+    """Whether this browser's subscription is the caller's.
+
+    The browser keeps its subscription after a session ends, and the same
+    device may be used by someone else in the household: only the row here
+    says who gets pushes on it."""
+    rows = await db.execute_fetchall(
+        "SELECT id FROM push_subscriptions WHERE endpoint = ? AND account_id = ?",
+        (body.endpoint, account["account_id"]),
+    )
+    return {"registered": bool(rows)}
+
+
+# Sent in the account's language, like every other push.
+_TEST_PUSH_BODY = {
+    "nl": "Test: pushmeldingen werken op dit apparaat.",
+    "en": "Test: push notifications work on this device.",
+}
+
+
 class PushTestResult(BaseModel):
     # result is a diagnostic verdict the Settings UI maps to a message:
     #   ok                 — at least one subscription accepted the push
@@ -264,7 +289,7 @@ async def send_test_push(db=Depends(db_dep), account=Depends(get_current_account
 
     payload = {
         "title": "Floreren",
-        "body": "Test — pushmeldingen werken op dit apparaat.",
+        "body": _TEST_PUSH_BODY[await _account_language(db, account["account_id"])],
         "url": f"{APP_URL}/maps",
     }
     delivered = failed = pruned = 0

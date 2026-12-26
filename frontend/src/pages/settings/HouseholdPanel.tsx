@@ -94,6 +94,8 @@ export default function HouseholdPanel({
       await household.rename(name.trim())
       setSavedName(true)
       onHouseholdNameChange?.(name.trim())
+      // The page reads the name from the account in the store.
+      void useFloreren.getState().loadMe()
       setTimeout(() => setSavedName(false), 2000)
     } catch {
       setActionError(t.settings.householdRenameError)
@@ -112,7 +114,7 @@ export default function HouseholdPanel({
       const next = members.filter((m) => m.id !== member.id)
       setMembers(next)
       onMembersChange?.(next)
-      void useFloreren.getState().load()
+      void useFloreren.getState().load({ quiet: true })
     } catch {
       setActionError(t.settings.removeError)
     } finally {
@@ -129,7 +131,7 @@ export default function HouseholdPanel({
       const next = members.map((m) => (m.id === updated.id ? { ...m, ...updated } : m))
       setMembers(next)
       onMembersChange?.(next)
-      void useFloreren.getState().load()
+      void useFloreren.getState().load({ quiet: true })
     } catch {
       setActionError(t.settings.roleChangeError)
     } finally {
@@ -156,7 +158,7 @@ export default function HouseholdPanel({
     setMembers(next)
     onMembersChange?.(next)
     setEditing(null)
-    void useFloreren.getState().load()
+    void useFloreren.getState().load({ quiet: true })
   }
 
   // A member can be re-rol'd only if the owner is looking at someone else who

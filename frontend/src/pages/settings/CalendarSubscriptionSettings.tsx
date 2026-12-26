@@ -11,6 +11,7 @@ import {
   type OutlookStatus,
 } from '../../api/client'
 import { useT } from '../../context/LanguageContext'
+import ConfirmDialog from '../../components/ui/ConfirmDialog'
 import OutlookConnection from './OutlookConnection'
 
 const CARE_TYPES: readonly CalendarGroupingCareType[] = [
@@ -65,6 +66,7 @@ export default function CalendarSubscriptionSettings({ canEdit = true }: { canEd
   const [error, setError] = useState<'load' | 'action' | null>(null)
   const [copied, setCopied] = useState(false)
   const [confirmingRegeneration, setConfirmingRegeneration] = useState(false)
+  const [confirmingRevoke, setConfirmingRevoke] = useState(false)
   // Creating/saving/revoking a subscription writes household-wide calendar
   // data, so a viewer can inspect the active feed but not change it.
   const writeDisabled = !canEdit
@@ -168,6 +170,7 @@ export default function CalendarSubscriptionSettings({ canEdit = true }: { canEd
   }
 
   async function revokeSubscription() {
+    setConfirmingRevoke(false)
     setBusy('revoke')
     setError(null)
     try {
@@ -460,7 +463,7 @@ export default function CalendarSubscriptionSettings({ canEdit = true }: { canEd
                   type="button"
                   disabled={busy !== null || writeDisabled}
                   className="min-h-11 rounded-xl border border-red-400/40 px-4 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50 dark:text-red-300 dark:hover:bg-red-950/20"
-                  onClick={() => void revokeSubscription()}
+                  onClick={() => setConfirmingRevoke(true)}
                 >
                   {t.settings.calendarSubscriptionRevoke}
                 </button>
@@ -526,6 +529,17 @@ export default function CalendarSubscriptionSettings({ canEdit = true }: { canEd
             ? t.settings.calendarSubscriptionLoadError
             : t.settings.calendarSubscriptionActionError}
         </div>
+      )}
+      {confirmingRevoke && (
+        <ConfirmDialog
+          title={t.settings.calendarSubscriptionRevoke}
+          message={t.settings.calendarSubscriptionRevokeConfirm}
+          confirmLabel={t.settings.calendarSubscriptionRevoke}
+          cancelLabel={t.common.cancel}
+          destructive
+          onConfirm={() => void revokeSubscription()}
+          onCancel={() => setConfirmingRevoke(false)}
+        />
       )}
     </article>
   )

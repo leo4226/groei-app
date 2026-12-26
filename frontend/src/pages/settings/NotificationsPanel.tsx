@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useT } from '../../context/LanguageContext'
 import { notifications, type NotificationPrefs } from '../../api/client'
 import {
@@ -98,17 +98,37 @@ export default function NotificationsPanel({ onPrefsChange }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefs, pushOnHere])
 
-  async function save(next: NotificationPrefs) {
-    const prev = prefs
-    setPrefs(next)  // optimistic
+  // Saves go one at a time and always send the newest choices. The server
+  // stores the whole set at once, so overlapping saves (tapping a few care
+  // types in a row) could put an earlier answer back over a later tap.
+  const wanted = useRef<NotificationPrefs | null>(null)
+  const savingNow = useRef(false)
+
+  async function save(change: (current: NotificationPrefs) => NotificationPrefs) {
+    const current = wanted.current ?? prefs
+    if (!current) return
+    wanted.current = change(current)
+    setPrefs(wanted.current)  // optimistic
     setError(null)
+    if (savingNow.current) return
+    savingNow.current = true
+    let stored = current
     try {
-      const saved = await notifications.updatePrefs(next)
-      setPrefs(saved)
-      onPrefsChange?.(saved, pushOnHere)
+      while (wanted.current && wanted.current !== stored) {
+        const sending: NotificationPrefs = wanted.current
+        const saved = await notifications.updatePrefs(sending)
+        stored = saved
+        if (wanted.current === sending) {
+          wanted.current = saved
+          setPrefs(saved)
+        }
+      }
     } catch {
-      setPrefs(prev)
+      setPrefs(stored)
       setError(t.settings.digestSaveError)
+    } finally {
+      wanted.current = null
+      savingNow.current = false
     }
   }
 
@@ -175,7 +195,7 @@ export default function NotificationsPanel({ onPrefsChange }: Props) {
           on={Boolean(prefs?.digest_enabled)}
           disabled={!prefs}
           label={t.settings.digestToggle}
-          onClick={() => prefs && save({ ...prefs, digest_enabled: !prefs.digest_enabled })}
+          onClick={() => void save((p) => ({ ...p, digest_enabled: !p.digest_enabled }))}
         />
       </Row>
 
@@ -184,7 +204,7 @@ export default function NotificationsPanel({ onPrefsChange }: Props) {
           <select
             aria-label={t.settings.digestTimeLabel}
             value={`${prefs.digest_time.slice(0, 2)}:00`}
-            onChange={(e) => save({ ...prefs, digest_time: e.target.value })}
+            onChange={(e) => { const v = e.target.value; void save((p) => ({ ...p, digest_time: v })) }}
             className="rounded-xl border border-border bg-surface px-3 py-2 text-sm font-semibold text-text disabled:opacity-50"
           >
             {HOURS.map((v) => <option key={v} value={v}>{v}</option>)}
@@ -208,7 +228,7 @@ export default function NotificationsPanel({ onPrefsChange }: Props) {
               <select
                 aria-label={t.settings.quietHoursStart}
                 value={`${(prefs.quiet_start ?? '21:00').slice(0, 2)}:00`}
-                onChange={(e) => save({ ...prefs, quiet_start: e.target.value })}
+                onChange={(e) => { const v = e.target.value; void save((p) => ({ ...p, quiet_start: v })) }}
                 className="rounded-xl border border-border bg-surface px-2.5 py-2 text-sm font-semibold text-text disabled:opacity-50"
               >
                 {HOURS.map((v) => <option key={v} value={v}>{v}</option>)}
@@ -217,7 +237,7 @@ export default function NotificationsPanel({ onPrefsChange }: Props) {
               <select
                 aria-label={t.settings.quietHoursEnd}
                 value={`${(prefs.quiet_end ?? '08:00').slice(0, 2)}:00`}
-                onChange={(e) => save({ ...prefs, quiet_end: e.target.value })}
+                onChange={(e) => { const v = e.target.value; void save((p) => ({ ...p, quiet_end: v })) }}
                 className="rounded-xl border border-border bg-surface px-2.5 py-2 text-sm font-semibold text-text disabled:opacity-50"
               >
                 {HOURS.map((v) => <option key={v} value={v}>{v}</option>)}
@@ -235,12 +255,12 @@ export default function NotificationsPanel({ onPrefsChange }: Props) {
                   <button
                     key={ct}
                     aria-pressed={!muted}
-                    onClick={() => save({
-                      ...prefs,
-                      muted_care_types: muted
-                        ? prefs.muted_care_types.filter((c) => c !== ct)
-                        : [...prefs.muted_care_types, ct],
-                    })}
+                    onClick={() => void save((p) => ({
+                      ...p,
+                      muted_care_types: p.muted_care_types.includes(ct)
+                        ? p.muted_care_types.filter((c) => c !== ct)
+                        : [...p.muted_care_types, ct],
+                    }))}
                     className={`rounded-full border px-3 py-1.5 font-heading text-sm transition-colors ${
                       muted
                         ? 'border-border bg-paper text-text-muted line-through'

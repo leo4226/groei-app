@@ -561,6 +561,7 @@ export type Translations = {
     integrationsCopy: string
     integrationsCopied: string
     integrationsRevoke: string
+    integrationsRevokeConfirm: (name: string) => string
     integrationsNone: string
     integrationsNeverUsed: string
     integrationsLastUsed: (date: string) => string
@@ -627,6 +628,7 @@ export type Translations = {
     calendarSubscriptionCopy: string
     calendarSubscriptionCopied: string
     calendarSubscriptionRevoke: string
+    calendarSubscriptionRevokeConfirm: string
     calendarSubscriptionDownload: string
     calendarSubscriptionDownloadDescription: string
     calendarSubscriptionGoogle: string

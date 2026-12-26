@@ -74,6 +74,7 @@ PERSONAL_WRITE_ROUTES = {
     ("PATCH", "/api/users/{user_id}/language"),
     ("PUT", "/api/settings/notifications"),
     ("POST", "/api/push/subscription"),
+    ("POST", "/api/push/subscription/status"),
     ("DELETE", "/api/push/subscription"),
     ("POST", "/api/push/test"),
 }

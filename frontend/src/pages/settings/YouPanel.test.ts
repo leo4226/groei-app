@@ -12,12 +12,14 @@ import YouPanel, { type Theme } from './YouPanel'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+const { updateUserLanguage } = vi.hoisted(() => ({ updateUserLanguage: vi.fn() }))
+
 vi.mock('../../store/useFloreren', () => ({
   useFloreren: (selector?: (store: Record<string, unknown>) => unknown) => {
     const store: Record<string, unknown> = {
       users: [{ id: 1, language: 'en' }],
       activeUserId: 1,
-      updateUserLanguage: vi.fn(),
+      updateUserLanguage,
     }
     return selector ? selector(store) : store
   },
@@ -30,6 +32,10 @@ vi.mock('../../api/client', () => ({
 }))
 
 vi.mock('../../api/auth', () => ({ clearToken: vi.fn() }))
+
+vi.mock('../../utils/push', () => ({
+  releasePush: vi.fn().mockResolvedValue(undefined),
+}))
 
 const ownerMe: AccountMe = {
   id: 1, household_id: 1, email: 'a@example.com', name: 'Leon', avatar: null,
@@ -163,5 +169,16 @@ describe('YouPanel — capability rendering', () => {
     await flushAll()
     expect(auth.deleteAccount).toHaveBeenCalledWith('nope')
     expect(container.textContent).toContain('That password is not right.')
+  })
+
+  it('says so when the language could not be saved', async () => {
+    updateUserLanguage.mockRejectedValueOnce(new Error('offline'))
+    render(ownerMe)
+    const dutch = Array.from(container.querySelectorAll('button'))
+      .find((b) => b.textContent?.includes('Nederlands')) as HTMLButtonElement
+    act(() => dutch.click())
+    await flushAll()
+    expect(updateUserLanguage).toHaveBeenCalledWith(1, 'nl')
+    expect(container.textContent).toContain('Could not save. Please try again.')
   })
 })

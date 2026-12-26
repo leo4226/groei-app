@@ -7,6 +7,7 @@ import {
 } from '../../api/client'
 import { useT } from '../../context/LanguageContext'
 import { isoToDisplay } from '../../utils/dateFormat'
+import ConfirmDialog from '../../components/ui/ConfirmDialog'
 
 const PRIMARY_BUTTON_CLASS = 'inline-flex min-h-11 items-center justify-center rounded-full bg-primary px-4 py-2.5 text-sm font-semibold text-white transition-transform active:scale-[0.98] disabled:opacity-50'
 const SECONDARY_BUTTON_CLASS = 'inline-flex min-h-11 items-center justify-center rounded-xl border border-border bg-surface px-3 py-2 text-sm font-semibold text-text transition-colors hover:border-primary/50 disabled:opacity-50'
@@ -30,6 +31,7 @@ export default function IntegrationTokensSettings({ canEdit = true }: { canEdit?
   const [allowCare, setAllowCare] = useState(false)
   const [created, setCreated] = useState<IntegrationTokenCreated | null>(null)
   const [busy, setBusy] = useState(false)
+  const [revoking, setRevoking] = useState<IntegrationToken | null>(null)
   const [error, setError] = useState<'limit' | 'action' | null>(null)
   const [copied, setCopied] = useState<'token' | 'url' | null>(null)
 
@@ -60,6 +62,7 @@ export default function IntegrationTokensSettings({ canEdit = true }: { canEdit?
   }
 
   async function revokeToken(id: number) {
+    setRevoking(null)
     setBusy(true)
     setError(null)
     try {
@@ -177,7 +180,7 @@ export default function IntegrationTokensSettings({ canEdit = true }: { canEdit?
                 type="button"
                 disabled={busy || !canEdit}
                 className={SECONDARY_BUTTON_CLASS}
-                onClick={() => void revokeToken(token.id)}
+                onClick={() => setRevoking(token)}
               >
                 {t.settings.integrationsRevoke}
               </button>
@@ -190,6 +193,18 @@ export default function IntegrationTokensSettings({ canEdit = true }: { canEdit?
         <p className="mt-2 text-sm text-fiery-red" role="alert">
           {error === 'limit' ? t.settings.integrationsLimit : t.settings.integrationsError}
         </p>
+      )}
+
+      {revoking && (
+        <ConfirmDialog
+          title={t.settings.integrationsRevoke}
+          message={t.settings.integrationsRevokeConfirm(revoking.name)}
+          confirmLabel={t.settings.integrationsRevoke}
+          cancelLabel={t.common.cancel}
+          destructive
+          onConfirm={() => void revokeToken(revoking.id)}
+          onCancel={() => setRevoking(null)}
+        />
       )}
     </div>
   )
