@@ -585,3 +585,30 @@ def test_compute_drought_warning_suppressed_after_recent_manual_watering():
     state = compute_plant_warnings(plant, [], weather=weather, today=date(2026, 5, 16))
 
     assert not any(w.care_type == "water" and w.trigger == "weather_event" for w in state.warnings)
+
+
+def test_a_stored_weather_task_explains_itself():
+    """Plants in open ground get a frost task but no frost warning of their own."""
+    from services.warnings import weather_task_warning
+
+    task = {
+        "care_type": "frost_protect", "severity": "urgent",
+        "forecast_date": "2026-12-26", "metric": "min_temp_c", "value": -4.0, "threshold": 5,
+    }
+    warning = weather_task_warning(task, date(2026, 12, 26))
+    assert warning.severity == "urgent"
+    assert warning.reason_nl == "Minimum -4°C verwacht vannacht (grens 5°C)."
+    assert warning.reason_en == "Minimum -4°C expected tonight (threshold 5°C)."
+    assert warning.action_nl and warning.action_en
+    assert weather_task_warning({"weather_warning_id": "x"}, date(2026, 12, 26)) is None
+
+
+def test_every_stored_weather_task_severity_has_a_colour():
+    from services.warnings import weather_task_warning
+
+    for care_type in ("frost_protect", "heat_protect"):
+        for severity in ("warning", "urgent"):
+            assert weather_task_warning({
+                "care_type": care_type, "severity": severity,
+                "forecast_date": "2026-12-26", "value": 1, "threshold": 5,
+            }, date(2026, 12, 25)).color

@@ -410,3 +410,48 @@ async def test_calendar_grouping_preferences_scope_groups_to_selected_map_and_ca
     assert grouped["group_count"] == 2
     assert {event["plant_id"] for event in events if event["type"] == "water" and not event["grouped"]} == {201, 202, 205}
     assert any(event["plant_id"] == 203 and event["type"] == "fertilize" for event in events)
+
+
+@pytest.mark.asyncio
+async def test_month_shows_late_work_once_on_today(client, seeded_db, auth_header):
+    """Late since three rounds ago is one job, not three; later rounds count from today."""
+    db = seeded_db
+    today = date.today()
+    cur = await db.execute("INSERT INTO plants (name, household_id) VALUES ('Late', 1)")
+    plant_id = cur.lastrowid
+    await db.execute(
+        "INSERT INTO care_schedules (plant_id, care_type, interval_days, next_due, is_active) "
+        "VALUES (?, 'water', 7, ?, 1)",
+        (plant_id, (today - timedelta(days=16)).isoformat()),
+    )
+    await db.commit()
+
+    async def month(first, last):
+        response = await client.get(
+            "/api/calendar/events",
+            params={"from": first.isoformat(), "to": last.isoformat(), "late_today": "true"},
+            headers=auth_header,
+        )
+        assert response.status_code == 200
+        return [(e["date"], e["overdue"]) for e in response.json() if e["plant_id"] == plant_id]
+
+    def plus(days):
+        return (today + timedelta(days=days)).isoformat()
+
+    assert await month(today - timedelta(days=20), today + timedelta(days=8)) == [
+        (plus(0), True), (plus(7), False),
+    ]
+    # A later month: planned work only, no phantom late job on its first day.
+    assert await month(today + timedelta(days=10), today + timedelta(days=22)) == [
+        (plus(14), False), (plus(21), False),
+    ]
+    # A past month holds what was done, not what was planned.
+    assert await month(today - timedelta(days=40), today - timedelta(days=1)) == []
+
+
+def test_daily_care_is_still_planned_a_year_ahead():
+    from routers.calendar import _generate_occurrences
+
+    start = date(2026, 1, 1)
+    first, last = date(2027, 1, 1), date(2027, 1, 31)
+    assert len(_generate_occurrences(start, 1, None, first, last)) == 31

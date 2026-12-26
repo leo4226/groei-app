@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { User, Location, Plant, RecentLogEntry, PlantCreateInput, MapInfo, PlantFactOut, WarningSummaryOut, WeatherWarningGroupOut } from '../types'
 import { auth as authApi, users as usersApi, plants as plantsApi, care as careApi, maps as mapsApi, icons as iconsApi, weatherWarnings as weatherWarningsApi } from '../api/client'
+import type { CareUndoState } from '../api/client'
 import type { AccountMe } from '../api/client'
 import type { PageContext } from '../api/chat'
 import { clearDeviceCache, readCache, writeCache } from './deviceCache'
@@ -51,7 +52,10 @@ interface FlorerStore {
   uploadPhoto: (plantId: number, file: File) => Promise<void>
   markCareDone: (plantId: number, careType: string, notes?: string, water_amount?: number, scheduleId?: number) => Promise<{ care_log_id: number; previous_next_due: string | null; previous_last_done: string | null; previous_last_done_by: number | null } | undefined>
   undoCare: (plantId: number, careLogId: number, previousNextDue: string | null, previousLastDone: string | null, previousLastDoneBy: number | null) => Promise<void>
-  skipCare: (plantId: number, careType: string, scheduleId?: number) => Promise<void>
+  /** Resolves with what undoing needs, or null when a skip can't be undone. */
+  skipCare: (plantId: number, careType: string, scheduleId?: number) => Promise<CareUndoState | null>
+  /** Care for several plants at once was logged or undone outside this store. */
+  careChanged: (plantIds: number[]) => void
   createMap: (data: { name: string; map_type?: string; lat?: number; lon?: number; bearing?: number }) => Promise<MapInfo>
   deleteMap: (id: number) => Promise<void>
   setActiveUser: (id: number) => void
@@ -324,11 +328,30 @@ export const useFloreren = create<FlorerStore>((set, get) => ({
   skipCare: async (plantId, careType, scheduleId) => {
     const userId = get().activeUserId
     if (!userId) throw new Error('No active user')
-    await careApi.skip(plantId, careType, userId, scheduleId)
+    const { care_log_id, previous_next_due, previous_last_done, previous_last_done_by } =
+      await careApi.skip(plantId, careType, userId, scheduleId)
     set((s) => ({
 
       careVersions: { ...s.careVersions, [plantId]: (s.careVersions[plantId] ?? 0) + 1 },
     }))
+    get().loadRecentLog()
+    get().loadWarningSummary()
+    if (care_log_id == null) return null
+    return {
+      care_log_id,
+      previous_next_due: previous_next_due ?? null,
+      previous_last_done: previous_last_done ?? null,
+      previous_last_done_by: previous_last_done_by ?? null,
+    }
+  },
+
+  careChanged: (plantIds) => {
+    set((s) => {
+      const careVersions = { ...s.careVersions }
+      for (const id of plantIds) careVersions[id] = (careVersions[id] ?? 0) + 1
+      return { careVersions }
+    })
+    get().loadPlants()
     get().loadRecentLog()
     get().loadWarningSummary()
   },

@@ -117,3 +117,27 @@ async def test_a_refused_action_leaves_no_log_entry(client, care_db, auth_header
 
     assert (await _send(client, auth_header, action)).status_code == 422
     assert await _logs(care_db) == 0
+
+
+@pytest.mark.asyncio
+async def test_a_skip_can_be_taken_back(client, care_db, auth_header):
+    skipped = (await _send(client, auth_header, "skip", schedule_id=2)).json()
+    assert skipped["next_due"] != DUE
+
+    response = await client.post("/api/care/undo", headers=auth_header, json={
+        key: skipped[key] for key in (
+            "care_log_id", "previous_next_due", "previous_last_done", "previous_last_done_by",
+        )
+    })
+
+    assert response.status_code == 200, response.text
+    rows = await care_db.execute_fetchall("SELECT id, next_due FROM care_schedules ORDER BY id")
+    assert [row["next_due"] for row in rows] == [DUE, DUE]
+    assert await _logs(care_db) == 0
+
+
+@pytest.mark.asyncio
+async def test_skipping_an_extra_weather_task_offers_no_undo(client, care_db, auth_header):
+    """Undo would move the regular schedule instead."""
+    skipped = (await _send(client, auth_header, "skip", schedule_id=1)).json()
+    assert "care_log_id" not in skipped

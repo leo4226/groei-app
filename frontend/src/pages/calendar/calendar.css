@@ -5,6 +5,10 @@
   --cal-accent-hl: #4A7C4E;
   --cal-terra-dk:  #8E4A33;
   --cal-gold-dk:   #B0840F;
+  --cal-green:     var(--color-primary);
+  --cal-green-pale: color-mix(in srgb, var(--color-primary) 14%, var(--color-paper));
+  --cal-gold-pale: color-mix(in srgb, #D9A418 16%, var(--color-paper));
+  --cal-line:      var(--color-border);
   --cal-sky:       #6B8FCA;
   --cal-sky-dk:    #4A6BA8;
   --cal-shadow:    0 1px 0 color-mix(in srgb, var(--color-text) 4%, transparent), 0 4px 14px color-mix(in srgb, var(--color-text) 5%, transparent);
@@ -1101,7 +1105,8 @@
   color: var(--cal-green);
 }
 .cal-page .calendar-completion-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.cal-page .calendar-completion-actions a {
+.cal-page .calendar-completion-actions a,
+.cal-page .calendar-completion-undo {
   padding: 6px 11px;
   border: 1px solid var(--cal-green);
   border-radius: 999px;
@@ -1111,6 +1116,8 @@
   color: var(--cal-green);
   text-decoration: none;
 }
+.cal-page .calendar-completion-undo { background: transparent; cursor: pointer; }
+.cal-page .calendar-completion-undo:disabled { opacity: 0.5; cursor: default; }
 .cal-page .calendar-completion-dismiss {
   position: absolute;
   top: 9px;

@@ -264,6 +264,15 @@ async def skip_care(action: CareAction, db = Depends(db_dep),
             (next_due, schedule["id"]),
         )
         response = {"ok": True, "next_due": str(next_due)}
+        if not schedule["is_ephemeral"]:
+            # What /care/undo needs. That finds the schedule through the log,
+            # which can't tell a skipped extra (weather) task from the regular one.
+            response |= {
+                "care_log_id": care_log_id,
+                "previous_next_due": str(schedule["next_due"]) if schedule["next_due"] else None,
+                "previous_last_done": str(schedule["last_done"]) if schedule["last_done"] else None,
+                "previous_last_done_by": schedule["last_done_by"],
+            }
         remember_care_action(key, care_log_id, next_due, response)
     return response
 

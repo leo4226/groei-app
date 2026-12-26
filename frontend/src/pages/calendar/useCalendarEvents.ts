@@ -1,9 +1,24 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { calendar } from '../../api/client'
 import { useFloreren } from '../../store/useFloreren'
 import type { CalendarEvent } from './calendarTypes'
 import { firstOfMonth, lastOfMonth } from './dateUtils'
 import { CARE_RHYTHM_CHANGED_EVENT } from '../../utils/careRhythmEvents'
+import { useCareRevision } from './useCareRevision'
+
+/** Ranges looked at since the app opened, so paging through the months doesn't
+ *  blank the page each time. Always refreshed behind the scenes, and forgotten
+ *  when care changes or someone else signs in. */
+const seen = { owner: '', ranges: new Map<string, CalendarEvent[]>() }
+const MAX_SEEN = 24
+
+function seenRanges(owner: string) {
+  if (seen.owner !== owner) {
+    seen.owner = owner
+    seen.ranges.clear()
+  }
+  return seen.ranges
+}
 
 export function useCalendarEventRange(
   from: string,
@@ -20,13 +35,11 @@ export function useCalendarEventRange(
   const [reloadVersion, setReloadVersion] = useState(0)
   const loadedRangeRef = useRef<string | null>(null)
 
-  const careVersions = useFloreren(s => s.careVersions)
-  // Pull-to-refresh / app-foreground refreshes bump refreshTick app-wide.
-  const refreshTick = useFloreren(s => s.refreshTick)
-  const careVersionsSum = useMemo(
-    () => Object.values(careVersions).reduce((a, b) => a + b, 0),
-    [careVersions],
-  )
+  const careRevision = useCareRevision()
+  const accountId = useFloreren(s => s.me?.id ?? null)
+  // Read when a range arrives; the profile arriving is no reason to fetch again.
+  const accountIdRef = useRef(accountId)
+  accountIdRef.current = accountId
   const retry = useCallback(() => setReloadVersion(version => version + 1), [])
   const rangeKey = `${from}|${to}|${env ?? ''}|${pinOverdue}|${includeHistory}`
 
@@ -37,6 +50,13 @@ export function useCalendarEventRange(
 
   useEffect(() => {
     let cancelled = false
+    const account = accountIdRef.current
+    const ranges = account === null ? null : seenRanges(`${account}|${careRevision}|${reloadVersion}`)
+    const earlier = loadedRangeRef.current === rangeKey ? undefined : ranges?.get(rangeKey)
+    if (earlier) {
+      loadedRangeRef.current = rangeKey
+      setEvents(earlier)
+    }
     const backgroundRefresh = loadedRangeRef.current === rangeKey
     setLoading(!backgroundRefresh)
     setRefreshing(backgroundRefresh)
@@ -46,6 +66,8 @@ export function useCalendarEventRange(
       .then(data => {
         if (!cancelled) {
           loadedRangeRef.current = rangeKey
+          if (ranges && ranges.size >= MAX_SEEN) ranges.clear()
+          ranges?.set(rangeKey, data)
           setEvents(data)
           setLoading(false)
           setRefreshing(false)
@@ -61,7 +83,7 @@ export function useCalendarEventRange(
         }
       })
     return () => { cancelled = true }
-  }, [from, to, env, pinOverdue, includeHistory, rangeKey, careVersionsSum, reloadVersion, refreshTick])
+  }, [from, to, env, pinOverdue, includeHistory, rangeKey, careRevision, reloadVersion])
 
   return { events, loading, refreshing, error, refreshError, retry }
 }

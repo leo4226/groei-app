@@ -65,10 +65,16 @@ export function useObjectEdits(mapId: number | null, onFailed: () => void) {
     const entry = waiting.current.get(objectId)
     if (entry) clearTimeout(entry.timer)
     waiting.current.delete(objectId)
-    await queueLayoutSave(() => client.objects.archive(objectId))
+    try {
+      await queueLayoutSave(() => client.objects.archive(objectId))
+    } catch (error) {
+      // It stays, so the change made just before still has to be saved.
+      if (entry) change(objectId, { ...entry.change, ...waiting.current.get(objectId)?.change })
+      throw error
+    }
     saved.current.delete(objectId)
     setObjects((prev) => prev.filter((object) => object.id !== objectId))
-  }, [])
+  }, [change])
 
   return { objects, showSaved, change, flush, remove }
 }

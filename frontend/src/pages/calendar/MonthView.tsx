@@ -31,11 +31,13 @@ interface Props {
   onMonthChange(year: number, month1: number): void
   /** Day to select on mount (from a `?date=` deep link); defaults to today. */
   initialSelectedIso?: string
+  /** The day now selected, so the page can return to it. */
+  onSelectedChange?(iso: string): void
 }
 
 export default function MonthView({
   onSetView, env, environmentFilter, viewNavigation,
-  year, month1, onMonthChange, initialSelectedIso,
+  year, month1, onMonthChange, initialSelectedIso, onSelectedChange,
 }: Props) {
   const now = new Date()
   const todayIso = isoDate(now)
@@ -57,12 +59,14 @@ export default function MonthView({
   const { events, loading, error, refreshError, retry } = useCalendarEvents(year, month1, env)
   const {
     actionError,
+    canUndoCare,
     cancelMoistureCheck,
     cancelWaterRound,
     clearCompletion,
     completion,
     confirmWaterRound,
     doneIds,
+    handleCareUndo,
     handleDone,
     handleGardenUndo,
     handleSkip,
@@ -95,10 +99,14 @@ export default function MonthView({
   )
   const workload = useMemo(() => summarizeMonthWorkload(agendaEvents), [agendaEvents])
 
+  function select(iso: string) {
+    setSelectedIso(iso)
+    onSelectedChange?.(iso)
+  }
   function moveMonth(delta: -1 | 1) {
     const target = moveCalendarMonth(year, month1, selectedIso, delta)
     onMonthChange(target.year, target.month1)
-    setSelectedIso(target.selectedIso)
+    select(target.selectedIso)
   }
   function prev() { moveMonth(-1) }
   function next() { moveMonth(1) }
@@ -120,6 +128,8 @@ export default function MonthView({
             completion={completion}
             mapSlugs={mapSlugs}
             onDismiss={clearCompletion}
+            onUndo={canUndoCare ? handleCareUndo : undefined}
+            undoing={saving === 'undo-care'}
           />
           {moistureNotice && (
             <p className="calendar-moisture-notice" role="status" aria-live="polite">
@@ -151,6 +161,8 @@ export default function MonthView({
               </div>
             </>
           ) : (
+            <>
+            {actionError && <p role="alert" className="mb-3 text-sm text-overdue">{actionError}</p>}
             <main>
               <CalendarGrid
                 year={year} month1={month1}
@@ -159,7 +171,7 @@ export default function MonthView({
                 loadByDate={workload.byDate}
                 todayIso={todayIso}
                 selectedIso={selectedIso}
-                onSelect={setSelectedIso}
+                onSelect={select}
               />
               <aside className="col-side">
                 <CalendarAgendaCard selectedIso={selectedIso} events={selectedEvents} completedEvents={selectedCompletedEvents} weatherAdvisories={selectedWeatherAdvisories} onWeatherChanged={retry} todayIso={todayIso} saving={saving} onDone={handleDone} onSkip={handleSkip} undoMsg={undoMsg} onGardenUndo={handleGardenUndo} mapSlugs={mapSlugs} readOnly={readOnly} />
@@ -171,6 +183,7 @@ export default function MonthView({
                 />
               </aside>
             </main>
+            </>
           )}
         </>
       )}
@@ -180,6 +193,7 @@ export default function MonthView({
           saving={saving === pendingWaterRound.id}
           onConfirm={confirmWaterRound}
           onCancel={cancelWaterRound}
+          error={actionError}
         />
       )}
       {pendingMoistureCheck && (
@@ -188,6 +202,7 @@ export default function MonthView({
           saving={saving === pendingMoistureCheck.id}
           onResolve={resolveMoistureCheck}
           onCancel={cancelMoistureCheck}
+          error={actionError}
         />
       )}
     </>

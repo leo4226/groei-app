@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { calendar } from '../../api/client'
 import { useT } from '../../context/LanguageContext'
+import { useCareRevision } from './useCareRevision'
 import type {
   WaterOutlook,
   WaterPressureLevel,
@@ -32,6 +33,7 @@ export default function WaterOutlookPanel({ env }: Props) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
   const [attempt, setAttempt] = useState(0)
+  const careRevision = useCareRevision()
 
   useEffect(() => {
     let cancelled = false
@@ -48,7 +50,7 @@ export default function WaterOutlookPanel({ env }: Props) {
         if (!cancelled) setLoading(false)
       })
     return () => { cancelled = true }
-  }, [attempt])
+  }, [attempt, careRevision])
 
   const maps = useMemo(() => (outlook?.maps ?? []).filter(map => {
     if (env === 'tuin') return map.map_type === 'outdoor'
@@ -80,7 +82,7 @@ export default function WaterOutlookPanel({ env }: Props) {
     unknown: t.calendar.waterOutlookLevelUnknown,
   })[alertLevel]
 
-  if (loading) {
+  if (loading && !outlook) {
     return (
       <section className="side-card water-outlook-card" aria-busy="true">
         <p className="water-outlook-loading" role="status">{t.calendar.waterOutlookLoading}</p>
@@ -88,7 +90,7 @@ export default function WaterOutlookPanel({ env }: Props) {
     )
   }
 
-  if (error) {
+  if (error && !outlook) {
     return (
       <section className="side-card water-outlook-card">
         <div className="water-outlook-error" role="alert">{t.calendar.waterOutlookError}</div>

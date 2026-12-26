@@ -44,3 +44,24 @@ it('goes back to what is stored when saving fails, and says so', async () => {
   expect(edits.objects[0].rotation).toBe(0)
   expect(onFailed).toHaveBeenCalledOnce()
 })
+
+it('still saves the last change when deleting right after it fails', async () => {
+  api.archive.mockRejectedValue(new Error('offline'))
+  act(() => edits.change(7, { rotation: 90 }))
+  await act(async () => { await edits.remove(7).catch(() => {}) })
+  await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+  expect(api.update).toHaveBeenCalledWith(7, { rotation: 90 })
+  expect(edits.objects[0].rotation).toBe(90)
+})
+
+it('goes on with later saves when one never gets an answer', async () => {
+  api.update.mockReturnValueOnce(new Promise(() => {})).mockResolvedValue(undefined)
+  act(() => edits.change(7, { rotation: 10 }))
+  await act(async () => { edits.flush(); await vi.advanceTimersByTimeAsync(0) })
+  act(() => edits.change(7, { rotation: 20 }))
+  await act(async () => { edits.flush(); await vi.advanceTimersByTimeAsync(0) })
+  expect(api.update).toHaveBeenCalledTimes(1)
+  await act(async () => { await vi.advanceTimersByTimeAsync(20_000) })
+  expect(api.update).toHaveBeenLastCalledWith(7, { rotation: 20 })
+  expect(onFailed).toHaveBeenCalledOnce()
+})

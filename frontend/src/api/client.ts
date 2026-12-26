@@ -141,6 +141,14 @@ async function api<T>(method: string, path: string, options: ApiOptions = {}): P
 
 // ── Exported local types ──
 
+/** What undoing one care action needs: the log entry and the schedule before it. */
+export interface CareUndoState {
+  care_log_id: number
+  previous_next_due: string | null
+  previous_last_done: string | null
+  previous_last_done_by: number | null
+}
+
 export interface GardenWaterStatus {
   status: 'hydrated' | 'thirsty' | 'dry'
   rain_7day_mm: number
@@ -597,7 +605,7 @@ export const groundZones = {
 
 export const care = {
   done:           (plantId: number, careType: string, userId: number, notes?: string, water_amount?: number, scheduleId?: number) => api<{ ok: boolean; next_due: string; care_log_id: number; previous_next_due: string | null; previous_last_done: string | null; previous_last_done_by: number | null }>('POST', '/care/done', { body: { plant_id: plantId, care_type: careType, user_id: userId, notes, water_amount, schedule_id: scheduleId }, repeatable: true }),
-  skip:           (plantId: number, careType: string, userId: number, scheduleId?: number) => api<void>('POST', '/care/skip', { body: { plant_id: plantId, care_type: careType, user_id: userId, schedule_id: scheduleId }, repeatable: true }),
+  skip:           (plantId: number, careType: string, userId: number, scheduleId?: number) => api<{ ok: boolean; next_due: string } & Partial<CareUndoState>>('POST', '/care/skip', { body: { plant_id: plantId, care_type: careType, user_id: userId, schedule_id: scheduleId }, repeatable: true }),
   undo:           (careLogId: number, previousNextDue: string | null, previousLastDone: string | null, previousLastDoneBy: number | null) => api<{ ok: boolean }>('POST', '/care/undo', { body: { care_log_id: careLogId, previous_next_due: previousNextDue, previous_last_done: previousLastDone, previous_last_done_by: previousLastDoneBy } }),
   deleteSchedule: (scheduleId: number)                                                  => api<void>('DELETE', `/care/schedules/${scheduleId}`),
   updateScheduleInterval: (scheduleId: number, intervalDays: number)                    => api<{ ok: boolean; schedule_id: number; interval_days: number }>('PATCH', `/care/schedules/${scheduleId}`, { body: { interval_days: intervalDays } }),
@@ -662,7 +670,8 @@ export const calendar = {
     const params: Record<string, string> = { from, to }
     if (env && env !== 'all') params.env = env
     if (pinOverdue) params.pin_overdue = 'true'
-    if (includeHistory) params.include_history = 'true'
+    // The month: what was done, and the plan from today on.
+    if (includeHistory) { params.include_history = 'true'; params.late_today = 'true' }
     return api<CalendarEvent[]>('GET', '/calendar/events', { params })
   },
   waterOutlook: () => api<WaterOutlook>('GET', '/calendar/water-outlook'),

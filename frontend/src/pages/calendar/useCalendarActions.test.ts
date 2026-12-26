@@ -13,7 +13,9 @@ const mocks = vi.hoisted(() => ({
   gardenUndo: vi.fn(),
   moistureResolve: vi.fn(),
   markCareDone: vi.fn(),
-  skipCare: vi.fn(async () => undefined),
+  skipCare: vi.fn(),
+  undoCare: vi.fn(),
+  careChanged: vi.fn(),
 }))
 
 vi.mock('../../api/client', () => ({
@@ -30,6 +32,8 @@ vi.mock('../../store/useFloreren', () => ({
   useFloreren: () => ({
     markCareDone: mocks.markCareDone,
     skipCare: mocks.skipCare,
+    undoCare: mocks.undoCare,
+    careChanged: mocks.careChanged,
     activeUserId: 1,
   }),
 }))
@@ -71,6 +75,9 @@ describe('useCalendarActions', () => {
     mocks.gardenUndo.mockReset()
     mocks.moistureResolve.mockReset()
     mocks.markCareDone.mockReset()
+    mocks.skipCare.mockReset()
+    mocks.undoCare.mockReset()
+    mocks.careChanged.mockReset()
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
@@ -234,6 +241,65 @@ describe('useCalendarActions', () => {
     expect(state.doneIds.has(grouped.id)).toBe(true)
     expect(state.moistureNotice).toBe('Water geven vastgelegd voor de geselecteerde planten.')
     expect(state.completion).toBeNull()
+  })
+
+  const UNDO = { care_log_id: 77, previous_next_due: '2026-07-10', previous_last_done: null, previous_last_done_by: null }
+
+  it.each(['done', 'skipped'] as const)('takes a %s job back', async (action) => {
+    mocks.markCareDone.mockResolvedValue(UNDO)
+    mocks.skipCare.mockResolvedValue(UNDO)
+    const current = event('2026-07-12')
+    const events = [current]
+    act(() => root.render(createElement(Harness, { events })))
+
+    await act(async () => (action === 'done' ? state.handleDone(current) : state.handleSkip(current)))
+    expect(state.canUndoCare).toBe(true)
+    expect(state.completion?.kind).toBe(action === 'done' ? 'plant' : 'skipped')
+
+    await act(async () => state.handleCareUndo())
+    expect(mocks.undoCare).toHaveBeenCalledWith(1, 77, '2026-07-10', null, null)
+    expect(state.completion).toBeNull()
+    expect(state.doneIds.size).toBe(0)
+  })
+
+  it('offers no undo for a skip that cannot be taken back, and keeps the offer after a failed one', async () => {
+    const current = event('2026-07-12')
+    const events = [current]
+    act(() => root.render(createElement(Harness, { events })))
+    mocks.skipCare.mockResolvedValue(null)
+    await act(async () => state.handleSkip(current))
+    expect(state.canUndoCare).toBe(false)
+
+    mocks.skipCare.mockResolvedValue(UNDO)
+    mocks.undoCare.mockRejectedValue(new Error('offline'))
+    await act(async () => state.handleSkip(current))
+    await act(async () => state.handleCareUndo())
+    expect(state.actionError).not.toBeNull()
+    expect(state.canUndoCare).toBe(true)
+  })
+
+  it('keeps an open round through a refresh, tells the app about it, and closes when the job is gone', async () => {
+    mocks.gardenComplete.mockResolvedValue({ operation_id: 91 })
+    const round: CalendarEvent = {
+      ...event('2026-07-12'), id: 'round', plant_id: null, schedule_id: null, grouped: true,
+      group_member_schedule_ids: [10, 11],
+      group_members: [
+        { schedule_id: 10, plant_id: 1, plant_name: 'Rose', plant_icon_variant: null },
+        { schedule_id: 11, plant_id: 2, plant_name: 'Basil', plant_icon_variant: null },
+      ],
+    }
+    act(() => root.render(createElement(Harness, { events: [round] })))
+    await act(async () => state.handleDone(round))
+    act(() => root.render(createElement(Harness, { events: [{ ...round }] })))
+    expect(state.pendingWaterRound).toBe(round)
+
+    await act(async () => state.confirmWaterRound([11]))
+    expect(mocks.careChanged).toHaveBeenCalledWith([2])
+
+    await act(async () => state.handleDone(round))
+    expect(state.pendingWaterRound).toBe(round)
+    act(() => root.render(createElement(Harness, { events: [] })))
+    expect(state.pendingWaterRound).toBeNull()
   })
 
   it('clears a completion when Calendar navigation changes', async () => {

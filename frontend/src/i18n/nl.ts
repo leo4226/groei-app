@@ -1664,6 +1664,8 @@ export const nl: Translations = {
     weatherContext: 'Weercontext',
     weatherRecommendedAction: 'Advies',
     weatherExplanationUnavailable: 'Weeruitleg niet beschikbaar',
+    completionSkippedTitle: 'Overgeslagen',
+    completionSkipped: (name) => `${name || 'De plant'} staat weer gepland voor de volgende keer.`,
     completionConfirmed: 'Verzorging vastgelegd',
     completionPlant: (name) => `Verzorging voor ${name || 'de plant'} is vastgelegd.`,
     completionMap: (name) => `Tuinverzorging voor ${name || 'de kaart'} is vastgelegd.`,
