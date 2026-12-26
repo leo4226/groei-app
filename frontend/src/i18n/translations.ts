@@ -927,6 +927,8 @@ export type Translations = {
 
   // ── Spot Inspector sheet ────────────────────────────────────────
   spotInspector: {
+    sunNow: (hours: string, suitable: number) => string
+    failed: string
     title: string  // "Spot inspection"
     loading: string  // "Loading..."
     suitable: string  // "Suitable"
@@ -1681,6 +1683,8 @@ export type Translations = {
 
   // ── Add Object sheet ────────────────────────────────────────────
   addObject: {
+    materials: Record<string, string>
+    kinds: Record<string, string>  // object types and presets
     title: string  // "Add object"
     containers: string
     hardscape: string  // "Hardscape & Utility"
@@ -1779,6 +1783,12 @@ export type Translations = {
 
   // ── Map page (garden/indoor view) ────────────────────────
   mapPage: {
+    plantInZone: (zone: string) => string
+    zoomIn: string
+    zoomOut: string
+    zoomReset: string
+    notSaved: string          // shown when any change on the map was not saved
+    loadFailed: string
     notFound: string          // "Map not found"
     mapSettings: string       // "Kaart instellingen" (settings button tooltip)
     labelShow: string         // "Toon namen"

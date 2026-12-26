@@ -1,11 +1,14 @@
 import { useState, useCallback, useEffect, useRef } from 'react'
 import type { MapDetail, MapPlant, MapObject, GroundZone, SecondaryMarker } from '../types'
-import { maps, groundZones as groundZonesApi, plants as plantsApi, objects as objectsApi } from '../api/client'
+import { maps, groundZones as groundZonesApi, plants as plantsApi } from '../api/client'
+import { findMapPlant } from '../utils/mapPlants'
+import { plantDisplayName } from '../utils/plantDisplayName'
+import { viewboxCenter } from '../components/map/unplacedPlants'
+import { useT } from '../context/LanguageContext'
 import { readCache, writeCache } from '../store/deviceCache'
 
 export interface RestoreInfo {
   label: string
-  canUndo: boolean
   restore: () => Promise<void>
 }
 
@@ -16,10 +19,13 @@ export interface UseMapDataReturn {
   secondaryMarkers: SecondaryMarker[]
   groundZones: GroundZone[]
   loading: boolean
+  /** The last load failed for another reason than "no such map". */
+  loadFailed: boolean
   refresh: () => Promise<void>
   /** Patch a single plant in place (top-level or inside a container) without a full reload. */
   patchPlant: (plantId: number, patch: Partial<MapPlant>) => void
-  remove: (type: 'plant' | 'object', id: number) => Promise<RestoreInfo | null>
+  /** Archive a plant, also one in a pot. Rejects when it was not saved. */
+  removePlant: (plantId: number) => Promise<RestoreInfo | null>
   duplicate: (plantId: number) => Promise<void>
 }
 
@@ -40,6 +46,7 @@ function readCachedMap(slug: string): CachedMap | null {
 }
 
 export function useMapData(slug: string): UseMapDataReturn {
+  const { locale } = useT()
   // Start from the device copy when there is one: the map is on screen
   // immediately and the request below only brings it up to date.
   const [initial] = useState(() => readCachedMap(slug))
@@ -49,6 +56,7 @@ export function useMapData(slug: string): UseMapDataReturn {
   const [secondaryMarkers, setSecondaryMarkers] = useState<SecondaryMarker[]>(initial?.secondaryMarkers ?? [])
   const [groundZones, setGroundZones] = useState<GroundZone[]>(initial?.groundZones ?? [])
   const [loading, setLoading] = useState(true)
+  const [loadFailed, setLoadFailed] = useState(false)
 
   // Moving to another map reuses this hook (same page component): show that
   // map's device copy straight away instead of the previous map until its
@@ -82,6 +90,7 @@ export function useMapData(slug: string): UseMapDataReturn {
         groundZonesApi.list(slug),
       ])
       if (request !== latestRequest.current) return
+      setLoadFailed(false)
       setMap(mapDetail)
       setPlants(items.plants)
       setObjects(items.objects)
@@ -96,6 +105,7 @@ export function useMapData(slug: string): UseMapDataReturn {
       } satisfies CachedMap)
     } catch (err) {
       console.error('Failed to load map data:', err)
+      if (request === latestRequest.current) setLoadFailed((err as { status?: number } | null)?.status !== 404)
     } finally {
       if (request === latestRequest.current) setLoading(false)
     }
@@ -118,77 +128,37 @@ export function useMapData(slug: string): UseMapDataReturn {
     )
   }, [])
 
-  const remove = useCallback(
-    async (type: 'plant' | 'object', id: number): Promise<RestoreInfo | null> => {
-      try {
-        if (type === 'plant') {
-          const item = plants.find((p) => p.id === id)
-          if (!item) return null
-
-          await plantsApi.archive(id)
-          await refresh()
-
-          return {
-            label: item.name,
-            canUndo: true,
-            restore: async () => {
-              await plantsApi.restore(id)
-              await refresh()
-            },
-          }
-        } else {
-          const item = objects.find((o) => o.id === id)
-          if (!item) return null
-
-          if (item.contained_plants.length > 0) {
-            const confirmed = window.confirm(
-              `"${item.name}" bevat ${item.contained_plants.length} plant(en). Wil je dit object toch verwijderen?`
-            )
-            if (!confirmed) return null
-          }
-
-          await objectsApi.archive(id)
-          await refresh()
-
-          return {
-            label: item.name,
-            canUndo: item.contained_plants.length === 0,
-            restore: async () => {
-              await objectsApi.restore(id)
-              await refresh()
-            },
-          }
-        }
-      } catch (err) {
-        console.error('Failed to remove item:', err)
-        return null
-      }
-    },
-    [plants, objects, refresh]
-  )
-
-  const duplicate = useCallback(
-    async (plantId: number): Promise<void> => {
-      try {
-        const newPlant = await plantsApi.duplicate(plantId)
-
-        if (map) {
-          const [, , vw, vh] = map.viewbox.split(' ').map(Number)
-          await plantsApi.setPosition(newPlant.id, {
-            map_id: map.id,
-            map_x: vw / 2,
-            map_y: vh / 2,
-            ground_zone_id: null,
-          })
-        }
-
+  const removePlant = useCallback(async (plantId: number): Promise<RestoreInfo | null> => {
+    const plant = findMapPlant(plants, objects, plantId)
+    if (!plant) return null
+    await plantsApi.archive(plantId)
+    await refresh()
+    return {
+      label: plantDisplayName(plant, locale),
+      restore: async () => {
+        await plantsApi.restore(plantId)
         await refresh()
-      } catch (err) {
-        console.error('Failed to duplicate plant:', err)
+      },
+    }
+  }, [plants, objects, refresh, locale])
+
+  const duplicate = useCallback(async (plantId: number): Promise<void> => {
+    const newPlant = await plantsApi.duplicate(plantId)
+    try {
+      if (map) {
+        const center = viewboxCenter(map.viewbox)
+        await plantsApi.setPosition(newPlant.id, {
+          map_id: map.id,
+          map_x: center.x,
+          map_y: center.y,
+          ground_zone_id: null,
+        })
       }
-    },
-    [map, refresh]
-  )
+    } finally {
+      // The copy exists either way; without a place it waits in the tray.
+      await refresh()
+    }
+  }, [map, refresh])
 
   return {
     map,
@@ -199,7 +169,8 @@ export function useMapData(slug: string): UseMapDataReturn {
     loading,
     refresh,
     patchPlant,
-    remove,
+    removePlant,
+    loadFailed,
     duplicate,
   }
 }

@@ -54,9 +54,10 @@ interface Props {
   onPlantTap?: (plant: MapPlant) => void
   onObjectTap?: (object: MapObject) => void
   onMapTap?: () => void
-  onPositionUpdate?: () => void
+  onPositionUpdate?: () => void | Promise<void>
+  onSaveFailed?: () => void
   onOpenDetails?: (type: 'plant' | 'object', id: number) => void
-  onRemoveItem?: (type: 'plant' | 'object', id: number) => void
+  onRemoveItem?: (plantId: number) => void
   onFixedPlantTap?: (plant: FixedPlant) => void
   labelMode?: LabelMode
   showWarnings?: boolean
@@ -89,7 +90,7 @@ interface Props {
   gardenViewBox?: string
 }
 
-export default function MapView({ map, plants, objects, onPlantTap, onObjectTap, onMapTap, onPositionUpdate, onOpenDetails, onRemoveItem, onFixedPlantTap, labelMode = 'smart', showWarnings = true, highlightedWeatherPlantIds, hideLockBadges = false, sunModeActive, shadows, sunPosition, heatmapCells, heatmapCalculating, heatmapLayer = 'sun_hours', heatmapProfile, onHeatmapCellTap, debugOverlay, moveMode = false, movePlantId = null, onPlantMoveComplete, onPlantUpdated, placingPlantId = null, onPlacementTap, secondaryMarkers = EMPTY_SECONDARY_MARKERS, onSecondaryMarkerTap, gardenPerimeter, gardenBounds, gardenViewBox }: Props) {
+export default function MapView({ map, plants, objects, onPlantTap, onObjectTap, onMapTap, onPositionUpdate, onSaveFailed, onOpenDetails, onRemoveItem, onFixedPlantTap, labelMode = 'smart', showWarnings = true, highlightedWeatherPlantIds, hideLockBadges = false, sunModeActive, shadows, sunPosition, heatmapCells, heatmapCalculating, heatmapLayer = 'sun_hours', heatmapProfile, onHeatmapCellTap, debugOverlay, moveMode = false, movePlantId = null, onPlantMoveComplete, onPlantUpdated, placingPlantId = null, onPlacementTap, secondaryMarkers = EMPTY_SECONDARY_MARKERS, onSecondaryMarkerTap, gardenPerimeter, gardenBounds, gardenViewBox }: Props) {
   const svgRef = useRef<SVGSVGElement>(null) as React.RefObject<SVGSVGElement>
   const t = useT()
   // Object labels (containers/pots) follow the same on/off split as plant
@@ -305,7 +306,7 @@ export default function MapView({ map, plants, objects, onPlantTap, onObjectTap,
       .map(z => ({
         id: z.id,
         map_id: map.id,
-        name: z.label || 'Grond',
+        name: z.label || t.mapPage.soilDefaultName,
         zone_type: 'soil' as const,
         polygon: JSON.stringify([
           [z.x, z.y],
@@ -315,7 +316,7 @@ export default function MapView({ map, plants, objects, onPlantTap, onObjectTap,
         ]),
         soil_note: null,
       }))
-  }, [canvasData, map.id])
+  }, [canvasData, map.id, t.mapPage.soilDefaultName])
 
   const {
     selection,
@@ -355,7 +356,7 @@ export default function MapView({ map, plants, objects, onPlantTap, onObjectTap,
     onObjectTap,
     onOpenDetails,
     onPositionUpdate,
-    onRemoveItem,
+    onSaveFailed,
     onMapTap,
   })
 
@@ -601,7 +602,7 @@ export default function MapView({ map, plants, objects, onPlantTap, onObjectTap,
           }}
         >
           <div className="bg-surface/90 border border-border rounded-full px-3 py-1 text-xs font-semibold text-text shadow-md backdrop-blur-sm truncate">
-            Planten in {hoveredZoneName}
+            {t.mapPage.plantInZone(hoveredZoneName)}
           </div>
         </div>
       )}
@@ -741,13 +742,13 @@ export default function MapView({ map, plants, objects, onPlantTap, onObjectTap,
           {visibleRemoveTarget && (
             <g transform={`translate(${visibleRemoveTarget.x}, ${visibleRemoveTarget.y - 28})`}>
               <rect
-                x={-32} y={-12} width={64} height={24} rx={12}
+                x={-38} y={-12} width={76} height={24} rx={12}
                 fill="#ea0706" opacity={0.95}
                 style={{ cursor: 'pointer' }}
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation()
-                  onRemoveItem?.(visibleRemoveTarget.type, visibleRemoveTarget.id)
+                  onRemoveItem?.(visibleRemoveTarget.id)
                   setRemoveTarget(null)
                 }}
               />
@@ -756,7 +757,7 @@ export default function MapView({ map, plants, objects, onPlantTap, onObjectTap,
                 fill="white" fontSize="10" fontWeight="600"
                 style={{ pointerEvents: 'none' }}
               >
-                Remove
+                {t.common.delete}
               </text>
             </g>
           )}
@@ -773,17 +774,17 @@ export default function MapView({ map, plants, objects, onPlantTap, onObjectTap,
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => { e.stopPropagation(); handleZoomIn() }}
           className="w-7 h-7 md:w-9 md:h-9 flex items-center justify-center rounded-md text-text-muted hover:bg-bg hover:text-text transition-colors text-sm md:text-base font-bold"
-          title="Zoom in">+</button>
+          title={t.mapPage.zoomIn} aria-label={t.mapPage.zoomIn}>+</button>
         <button
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => { e.stopPropagation(); handleZoomReset() }}
           className="w-7 h-7 md:w-9 md:h-9 flex items-center justify-center rounded-md text-text-muted hover:bg-bg hover:text-text transition-colors text-xs md:text-sm border-y border-border/50"
-          title="Reset zoom">{Math.round(zoom * 100)}%</button>
+          title={t.mapPage.zoomReset}>{Math.round(zoom * 100)}%</button>
         <button
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => { e.stopPropagation(); handleZoomOut() }}
           className="w-7 h-7 md:w-9 md:h-9 flex items-center justify-center rounded-md text-text-muted hover:bg-bg hover:text-text transition-colors text-sm md:text-base font-bold"
-          title="Zoom uit">−</button>
+          title={t.mapPage.zoomOut} aria-label={t.mapPage.zoomOut}>−</button>
       </div>
 
       </div>

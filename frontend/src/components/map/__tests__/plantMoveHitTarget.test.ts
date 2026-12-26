@@ -33,7 +33,10 @@ vi.mock('../../../hooks/useContainerSize', () => ({
 }))
 vi.mock('../../../hooks/useIsMobile', () => ({ useIsMobile: () => false }))
 vi.mock('../../../hooks/useLandscapeMobile', () => ({ useLandscapeMobile: () => false }))
-vi.mock('../../../context/LanguageContext', () => ({ useT: () => ({ locale: 'nl' }) }))
+vi.mock('../../../context/LanguageContext', async () => {
+  const { nl } = await import('../../../i18n/nl')
+  return { useT: () => nl }
+})
 vi.mock('../../../hooks/useMapInteraction', () => ({
   useMapInteraction: () => ({
     selection: {
@@ -302,7 +305,7 @@ describe('MapView move pointer-down routing', () => {
       }))
     })
 
-    const zoomButton = host.querySelector<HTMLButtonElement>('button[title="Zoom in"]')
+    const zoomButton = host.querySelector<HTMLButtonElement>('button[title="Inzoomen"]')
     expect(zoomButton).not.toBeNull()
     await act(async () => {
       zoomButton!.dispatchEvent(pointerDown(8, 0))
@@ -419,7 +422,7 @@ describe('MapView move pointer-down routing', () => {
     expect(svg!.getAttribute('viewBox')).toBe(browseViewBox)
     expect(mocks.handlePlantPointerDown).not.toHaveBeenCalled()
     expect(onRemoveItem).toHaveBeenCalledOnce()
-    expect(onRemoveItem).toHaveBeenCalledWith('plant', 5)
+    expect(onRemoveItem).toHaveBeenCalledWith(5)
     expect(mocks.setRemoveTarget).toHaveBeenCalledWith(null)
   })
 

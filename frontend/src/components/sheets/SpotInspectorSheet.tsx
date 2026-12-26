@@ -3,8 +3,6 @@ import { createPortal } from 'react-dom'
 import { useT } from '../../context/LanguageContext'
 import Glyph from '../ui/Glyph'
 
-const MONTH_NAMES_NL = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec']
-
 interface Props {
   result: SpotInspectorResult
   loading: boolean
@@ -13,6 +11,7 @@ interface Props {
 
 export default function SpotInspectorSheet({ result, loading, onClose }: Props) {
   const t = useT()
+  const monthNames = t.calendar.monthsShort
   const currentMonth = new Date().getMonth()
   const maxSun = Math.max(...result.sunByMonth, 1)
   const suitable = result.species.filter(s => s.tier === 'suitable')
@@ -24,7 +23,7 @@ export default function SpotInspectorSheet({ result, loading, onClose }: Props) 
       <div className="fixed bottom-0 left-0 right-0 bg-surface rounded-t-2xl z-50 pb-[calc(4rem+env(safe-area-inset-bottom))] animate-slide-up max-h-[80vh] overflow-y-auto">
         <button
         onClick={onClose}
-        aria-label="Sluiten"
+        aria-label={t.common.close}
         className="block mx-auto mt-3 mb-1 px-6 py-2 -my-1 group"
       >
         <div className="w-10 h-1 bg-border rounded-full group-active:bg-text-muted transition-colors" />
@@ -35,10 +34,10 @@ export default function SpotInspectorSheet({ result, loading, onClose }: Props) 
           <div>
             <h2 className="font-semibold text-text">{t.spotInspector.title}</h2>
             <p className="text-xs text-text-muted">
-              {result.sunByMonth[currentMonth].toFixed(1)}u zon nu · {suitable.length} {t.spotInspector.suitable.toLowerCase()}
+              {t.spotInspector.sunNow(result.sunByMonth[currentMonth].toFixed(1), suitable.length)}
             </p>
           </div>
-          <button onClick={onClose} className="text-text-muted hover:text-text leading-none"><Glyph name="x" size={18} /></button>
+          <button onClick={onClose} aria-label={t.common.close} className="text-text-muted hover:text-text leading-none"><Glyph name="x" size={18} /></button>
         </div>
 
         <div className="px-5 pb-5">
@@ -54,9 +53,9 @@ export default function SpotInspectorSheet({ result, loading, onClose }: Props) 
                     <div
                       className={`w-full rounded-sm ${isNow ? 'bg-amber-400' : 'bg-amber-200'}`}
                       style={{ height: `${Math.max(height, 2)}%` }}
-                      title={`${MONTH_NAMES_NL[i]}: ${sun.toFixed(1)}u`}
+                      title={`${monthNames[i]}: ${sun.toFixed(1)}${t.plantQuickSheet.sunHoursUnit}`}
                     />
-                    <span className={`text-[7px] leading-none ${isNow ? 'text-text font-semibold' : 'text-text-muted'}`}>{MONTH_NAMES_NL[i]}</span>
+                    <span className={`text-[7px] leading-none ${isNow ? 'text-text font-semibold' : 'text-text-muted'}`}>{monthNames[i]}</span>
                   </div>
                 )
               })}
@@ -67,11 +66,11 @@ export default function SpotInspectorSheet({ result, loading, onClose }: Props) 
             <div className="text-center py-6 text-text-muted text-sm">{t.spotInspector.loading}</div>
           )}
 
-          {!loading && result.error && (
-            <p className="text-sm text-overdue text-center py-4">{result.error}</p>
+          {!loading && result.failed && (
+            <p className="text-sm text-overdue text-center py-4">{t.spotInspector.failed}</p>
           )}
 
-          {!loading && !result.error && (
+          {!loading && !result.failed && (
             <>
               {suitable.length > 0 && (
                 <section className="mb-4">
@@ -107,11 +106,11 @@ export default function SpotInspectorSheet({ result, loading, onClose }: Props) 
 
 function SpeciesCard({ species }: { species: SpeciesSuggestion }) {
   const t = useT()
-  const fmt = (months: number[]) => months.map(m => MONTH_NAMES_NL[m - 1]).join(', ')
+  const fmt = (months: number[]) => months.map(m => t.calendar.monthsShort[m - 1]).join(', ')
 
   return (
     <div className="bg-bg rounded-xl px-3 py-2.5">
-      <p className="text-sm font-medium text-text">{species.common_name_nl}</p>
+      <p className="text-sm font-medium text-text">{(t.locale.startsWith('en') ? species.common_name_en : null) || species.common_name_nl}</p>
       {species.latin_name && (
         <p className="text-[10px] text-text-muted italic">{species.latin_name}</p>
       )}
@@ -138,7 +137,7 @@ function SpeciesCard({ species }: { species: SpeciesSuggestion }) {
         )}
         {species.is_streek && (
           <span className="text-[9px] bg-emerald-500/15 text-emerald-700 px-1.5 py-0.5 rounded-full">
-            🌿 {t.spotInspector.bioStreek}
+            {`🌿 ${t.spotInspector.bioStreek}`}
           </span>
         )}
         {species.is_native && !species.is_streek && (
@@ -148,12 +147,12 @@ function SpeciesCard({ species }: { species: SpeciesSuggestion }) {
         )}
         {species.is_drachtplant && (
           <span className="text-[9px] bg-yellow-500/15 text-yellow-700 px-1.5 py-0.5 rounded-full">
-            🐝 {t.spotInspector.bioBeeForage}
+            {`🐝 ${t.spotInspector.bioBeeForage}`}
           </span>
         )}
         {species.is_moth_plant && (
           <span className="text-[9px] bg-indigo-500/15 text-indigo-600 px-1.5 py-0.5 rounded-full">
-            🌙 {t.spotInspector.bioMoth}
+            {`🌙 ${t.spotInspector.bioMoth}`}
           </span>
         )}
       </div>

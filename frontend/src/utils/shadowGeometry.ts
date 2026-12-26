@@ -19,12 +19,12 @@ const MAX_SHADOW_FACTOR = 6 // clamp shadow length for very low sun
  *   sin → SVG-X component, cos → SVG-Y component (standard SVG convention).
  * Shadow falls opposite to the sun direction.
  */
-function getShadowVector(azimuthDeg: number, altitudeDeg: number, heightCm: number, bearing: number): { dx: number; dy: number } | null {
+function getShadowVector(azimuthDeg: number, altitudeDeg: number, heightCm: number, bearing: number, pxPerCm: number): { dx: number; dy: number } | null {
   if (altitudeDeg <= 0) return null
 
   const altRad = altitudeDeg * Math.PI / 180
   const shadowFactor = Math.min(1 / Math.tan(altRad), MAX_SHADOW_FACTOR)
-  const shadowLenPx = heightCm * PX_PER_CM * shadowFactor
+  const shadowLenPx = heightCm * pxPerCm * shadowFactor
 
   const svgAngleRad = (azimuthDeg - bearing) * Math.PI / 180
 
@@ -141,13 +141,15 @@ function computePolygonShadow(caster: Extract<ShadowCaster, { type: 'polygon' }>
 
 /**
  * Compute all shadow polygons for the current sun position.
+ * `pxPerCm` is the map's own scale: a 2 m fence throws a shorter shadow, in
+ * pixels, on a map that is drawn smaller.
  */
-export function computeShadows(sun: SunPosition, casters: ShadowCaster[], bearing: number): ShadowPolygon[] {
+export function computeShadows(sun: SunPosition, casters: ShadowCaster[], bearing: number, pxPerCm: number = PX_PER_CM): ShadowPolygon[] {
   if (!sun.isUp) return []
 
   const shadows: ShadowPolygon[] = []
   for (const caster of casters) {
-    const vec = getShadowVector(sun.azimuthDeg, sun.altitudeDeg, caster.heightCm, bearing)
+    const vec = getShadowVector(sun.azimuthDeg, sun.altitudeDeg, caster.heightCm, bearing, pxPerCm)
     if (!vec) continue
 
     if (caster.type === 'rect') {
@@ -170,6 +172,26 @@ export interface ShadowRegion {
   cx?: number; cy?: number; r?: number  // for circle
   /** How much light this region blocks: 1.0 = fully opaque, 0.5 = dappled (50% passes through) */
   blockFactor: number
+  /** Box around the region: most points fall outside it, and testing that first
+   *  is what keeps the sun map quick. */
+  minX: number; minY: number; maxX: number; maxY: number
+}
+
+type ShadowShape = Omit<ShadowRegion, 'minX' | 'minY' | 'maxX' | 'maxY'>
+
+function withBox(shape: ShadowShape): ShadowRegion {
+  if (shape.type === 'circle') {
+    const cx = shape.cx!, cy = shape.cy!, r = shape.r!
+    return { ...shape, minX: cx - r, minY: cy - r, maxX: cx + r, maxY: cy + r }
+  }
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+  for (const [x, y] of shape.points!) {
+    if (x < minX) minX = x
+    if (y < minY) minY = y
+    if (x > maxX) maxX = x
+    if (y > maxY) maxY = y
+  }
+  return { ...shape, minX, minY, maxX, maxY }
 }
 
 /**
@@ -180,7 +202,7 @@ function casterBlockFactor(caster: ShadowCaster): number {
   return Math.min(1, Math.max(0, caster.opacity ?? 1))
 }
 
-function rectShadowRegion(caster: Extract<ShadowCaster, { type: 'rect' }>, dx: number, dy: number): ShadowRegion {
+function rectShadowRegion(caster: Extract<ShadowCaster, { type: 'rect' }>, dx: number, dy: number): ShadowShape {
   const { x, y, width, height } = caster
   const corners: [number, number][] = [
     [x, y], [x + width, y], [x + width, y + height], [x, y + height],
@@ -198,11 +220,11 @@ function rectShadowRegion(caster: Extract<ShadowCaster, { type: 'rect' }>, dx: n
   return { type: 'polygon', points: convexHull([...corners, ...projected]), blockFactor: casterBlockFactor(caster) }
 }
 
-function circleShadowRegion(caster: Extract<ShadowCaster, { type: 'circle' }>, dx: number, dy: number): ShadowRegion {
+function circleShadowRegion(caster: Extract<ShadowCaster, { type: 'circle' }>, dx: number, dy: number): ShadowShape {
   return { type: 'circle', cx: caster.cx + dx, cy: caster.cy + dy, r: caster.radius, blockFactor: casterBlockFactor(caster) }
 }
 
-function polygonShadowRegion(caster: Extract<ShadowCaster, { type: 'polygon' }>, dx: number, dy: number): ShadowRegion {
+function polygonShadowRegion(caster: Extract<ShadowCaster, { type: 'polygon' }>, dx: number, dy: number): ShadowShape {
   const projected: [number, number][] = caster.points.map(([px, py]) => [px + dx, py + dy])
   const points = caster.excludeSelf ? projected : [...caster.points, ...projected]
   return { type: 'polygon', points: convexHull(points), blockFactor: casterBlockFactor(caster) }
@@ -211,18 +233,18 @@ function polygonShadowRegion(caster: Extract<ShadowCaster, { type: 'polygon' }>,
 /**
  * Compute shadow regions as raw geometry for point-in-polygon hit testing (used by heatmap).
  */
-export function computeShadowRegions(sun: SunPosition, casters: ShadowCaster[], bearing: number): ShadowRegion[] {
+export function computeShadowRegions(sun: SunPosition, casters: ShadowCaster[], bearing: number, pxPerCm: number = PX_PER_CM): ShadowRegion[] {
   if (!sun.isUp) return []
   const regions: ShadowRegion[] = []
   for (const caster of casters) {
-    const vec = getShadowVector(sun.azimuthDeg, sun.altitudeDeg, caster.heightCm, bearing)
+    const vec = getShadowVector(sun.azimuthDeg, sun.altitudeDeg, caster.heightCm, bearing, pxPerCm)
     if (!vec) continue
     if (caster.type === 'rect') {
-      regions.push(rectShadowRegion(caster, vec.dx, vec.dy))
+      regions.push(withBox(rectShadowRegion(caster, vec.dx, vec.dy)))
     } else if (caster.type === 'polygon') {
-      regions.push(polygonShadowRegion(caster, vec.dx, vec.dy))
+      regions.push(withBox(polygonShadowRegion(caster, vec.dx, vec.dy)))
     } else {
-      regions.push(circleShadowRegion(caster, vec.dx, vec.dy))
+      regions.push(withBox(circleShadowRegion(caster, vec.dx, vec.dy)))
     }
   }
   return regions
@@ -269,6 +291,7 @@ export function isPointInShadow(px: number, py: number, regions: ShadowRegion[])
 export function getSunFraction(px: number, py: number, regions: ShadowRegion[]): number {
   let sunFraction = 1.0
   for (const r of regions) {
+    if (px < r.minX || px > r.maxX || py < r.minY || py > r.maxY) continue
     let hit = false
     if (r.type === 'polygon' && r.points) {
       if (r.hole && pointInConvexPolygon(px, py, r.hole)) continue // in the hole = not shadowed here

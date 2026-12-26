@@ -45,6 +45,8 @@ interface Props {
   onMoveOnMap?: (plant: MapPlant) => void | Promise<void>
   onDuplicate?: (plantId: number) => void
   onRemove?: (plantId: number) => void
+  /** Something done in this sheet was not saved. */
+  onSaveFailed?: () => void
   placements?: SecondaryMarker[]
   onAddPlacement?: () => void
   onDeletePlacement?: (placementId: number) => void
@@ -54,7 +56,7 @@ interface Props {
 export default function PlantQuickSheet({
   plant, objects, soilGroundZones = [], heatmapCells,
   mapId, mapName, canEdit = true,
-  onClose, onCareAction, onAction, onMoveOnMap, onDuplicate, onRemove,
+  onClose, onCareAction, onAction, onMoveOnMap, onDuplicate, onRemove, onSaveFailed,
   placements = [], onAddPlacement, onDeletePlacement, onUpdatePlacementPhase,
 }: Props) {
   const t = useT()
@@ -96,6 +98,7 @@ export default function PlantQuickSheet({
       onAction()  // refresh map data so the new photo shows on the tile
     } catch (err) {
       console.error('Progress photo upload failed', err)
+      onSaveFailed?.()
     } finally {
       setUploadingPhoto(false)
     }
@@ -163,6 +166,7 @@ export default function PlantQuickSheet({
       onAction()
     } catch {
       setMeasuredSun(prev)
+      onSaveFailed?.()
     } finally {
       setSavingSun(false)
     }
@@ -239,6 +243,9 @@ export default function PlantQuickSheet({
         setDoneTypes(prev => new Set([...prev, careType]))
         onCareAction()
       }
+    } catch (err) {
+      console.error('Care was not saved', err)
+      onSaveFailed?.()
     } finally {
       setSavingType(null)
     }
@@ -253,6 +260,7 @@ export default function PlantQuickSheet({
       onAction()
     } catch {
       setLocked(!next)
+      onSaveFailed?.()
     }
   }
 
@@ -270,14 +278,22 @@ export default function PlantQuickSheet({
 
   const handleRemoveFromContainer = async () => {
     if (writeDisabled) return
-    await plantsApi.setContainer(plant.id, null)
-    onAction()
+    try {
+      await plantsApi.setContainer(plant.id, null)
+      onAction()
+    } catch {
+      onSaveFailed?.()
+    }
   }
 
   const handleLiftFromZone = async () => {
     if (writeDisabled) return
-    await plantsApi.setGroundZone(plant.id, null, plant.map_x, plant.map_y)
-    onAction()
+    try {
+      await plantsApi.setGroundZone(plant.id, null, plant.map_x, plant.map_y)
+      onAction()
+    } catch {
+      onSaveFailed?.()
+    }
   }
 
   const container = plant.container_id ? objects.find(o => o.id === plant.container_id) : null

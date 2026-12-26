@@ -1,16 +1,13 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useMemo } from 'react'
 import type { MapInfo, CanvasData } from '../types'
 import { createLightEngine } from '../utils/lightEngine'
-import { deriveAllShadowCasters, deriveGardenBounds, deriveGardenPerimeter } from '../utils/gardenFromCanvas'
+import { deriveAllShadowCasters, deriveGardenBounds, deriveGardenPerimeter, mapScalePxPerM } from '../utils/gardenFromCanvas'
 
 export function useSunAt(
   coord: { x: number; y: number } | null,
   month: number,
   mapInfo: MapInfo | null,
-): { sunHours: number | null; isLoading: boolean } {
-  const [sunHours, setSunHours] = useState<number | null>(null)
-  const [isLoading, setIsLoading] = useState(false)
-
+): { sunHours: number | null } {
   const engine = useMemo(() => {
     if (!mapInfo || mapInfo.map_type !== 'outdoor' || mapInfo.lat == null || mapInfo.lon == null) return null
     let canvasData: CanvasData | null = null
@@ -35,23 +32,16 @@ export function useSunAt(
       shadowCasters,
       gardenBounds,
       gardenPerimeter,
+      scalePxPerM: mapScalePxPerM(canvasData),
     })
   }, [mapInfo])
 
-  useEffect(() => {
-    if (!engine || !coord) {
-      setSunHours(null)
-      return
-    }
-    let cancelled = false
-    setIsLoading(true)
-    engine.computeHeatmap(month).then(() => {
-      if (cancelled) return
-      setSunHours(engine.getSunHoursAtPosition(coord.x, coord.y, month))
-      setIsLoading(false)
-    })
-    return () => { cancelled = true }
-  }, [engine, coord?.x, coord?.y, month])
+  const x = coord?.x
+  const y = coord?.y
+  const sunHours = useMemo(
+    () => (engine && x != null && y != null ? engine.getSunHoursAtPosition(x, y, month) : null),
+    [engine, x, y, month],
+  )
 
-  return { sunHours, isLoading }
+  return { sunHours }
 }

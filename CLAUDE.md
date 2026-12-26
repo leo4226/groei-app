@@ -127,7 +127,7 @@ SVG coordinates are the source of truth. `screenToSVG()` converts pointer events
 
 ### Shadow casters
 
-Shadow casters are derived per-map from canvas data via `deriveAllShadowCasters()` in `utils/gardenFromCanvas.ts`. The function combines fence casters, structure casters (both computed from zones), and per-map `shadowCasters` stored in canvas data. The editor supports adding/editing/deleting shadow casters per map. Sun overlays (`SunDebugOverlay`, `SunDirectionArrow`, `SunHeatmap`, `DebugSvfOverlay`) now take `gardenBounds` (and bearing/lat/lon where relevant) as required per-map props — there is no hardcoded garden constant left. The remaining hardcoded scale is `PX_PER_M = 46` in `gardenStructures.ts`; it is still assumed fixed across maps.
+Shadow casters are derived per-map from canvas data via `deriveAllShadowCasters()` in `utils/gardenFromCanvas.ts`. The function combines fence casters, structure casters (both computed from zones), and per-map `shadowCasters` stored in canvas data. The editor supports adding/editing/deleting shadow casters per map. Sun overlays (`SunDebugOverlay`, `SunDirectionArrow`, `SunHeatmap`, `DebugSvfOverlay`) now take `gardenBounds` (and bearing/lat/lon where relevant) as required per-map props — there is no hardcoded garden constant left. The sun calculation uses the map's own scale (`mapScalePxPerM(canvasData)`): the starter wizard and the background calibration set another one. Pots and plant markers are still drawn at the fixed `PX_PER_M = 46` in `gardenStructures.ts`. For sun at one point use `engine.getSunHoursAtPosition`; it doesn't compute the whole map.
 
 ## New garden onboarding
 

@@ -1,4 +1,12 @@
 import type { EditorZone, CanvasData, ShadowCaster } from '../types'
+import { PX_PER_M } from './gardenStructures'
+
+/** The map's own scale. The starter wizard and the background calibration set
+ *  it per map; only old maps are sure to have the default. */
+export function mapScalePxPerM(canvasData: Pick<CanvasData, 'scale_px_per_m'> | null | undefined): number {
+  const scale = canvasData?.scale_px_per_m
+  return typeof scale === 'number' && scale > 0 ? scale : PX_PER_M
+}
 
 // Surface + boundary zones: everything that defines the garden footprint.
 // NOTE: fences are NOT included here — they're only used for shadow casting,

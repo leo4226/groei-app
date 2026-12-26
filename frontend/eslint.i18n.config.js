@@ -50,11 +50,9 @@ export default [
       'src/components/discoveries/ExpeditionMap.tsx',
       'src/components/discoveries/ExpeditionMapGL.tsx',
       'src/components/map/CareNeedsList.tsx',
-      'src/components/map/MapView.tsx',
       'src/components/map/SelectionOverlay.tsx',
       'src/components/map/SunDebugOverlay.tsx',
       'src/components/map/WeatherPill.tsx',
-      'src/components/sheets/SpotInspectorSheet.tsx',
       'src/components/sun/DebugSvfOverlay.tsx',
       'src/components/sun/HeatmapLegend.tsx',
 

@@ -4,7 +4,7 @@ import { useSunHeatmap } from './useSunHeatmap'
 import { useSpotInspector, type SpotInspectorResult } from './useSpotInspector'
 import { createLightEngine } from '../utils/lightEngine'
 import { shadowCastersToObstructions } from '../utils/heatmapCalc'
-import { deriveAllShadowCasters, deriveGardenBounds, deriveGardenPerimeter, deriveViewBoxString } from '../utils/gardenFromCanvas'
+import { deriveAllShadowCasters, deriveGardenBounds, deriveGardenPerimeter, deriveViewBoxString, mapScalePxPerM } from '../utils/gardenFromCanvas'
 import { derivePlantShadowCasters } from '../utils/plantShade'
 import type { SunPosition } from '../utils/sunCalc'
 import type { ShadowPolygon } from '../utils/shadowGeometry'
@@ -81,9 +81,15 @@ export function useSunVisualization(options: {
   // Per-map "estimate plant shade" toggle (#648). Default off; persisted per
   // map in localStorage while the model is validated.
   const shadeKey = mapId != null ? `floreren_plant_shade_${mapId}` : null
-  const [estimatePlantShade, setEstimatePlantShade] = useState<boolean>(
-    () => (shadeKey ? localStorage.getItem(shadeKey) === '1' : false),
-  )
+  const readShade = () => (shadeKey ? localStorage.getItem(shadeKey) === '1' : false)
+  const [estimatePlantShade, setEstimatePlantShade] = useState<boolean>(readShade)
+  // The map can still be loading on the first render, and the page is reused
+  // for the next map: take over each map's own choice when it becomes known.
+  const [shownShadeKey, setShownShadeKey] = useState(shadeKey)
+  if (shownShadeKey !== shadeKey) {
+    setShownShadeKey(shadeKey)
+    setEstimatePlantShade(readShade())
+  }
   const toggleEstimatePlantShade = useCallback(() => {
     setEstimatePlantShade((v) => {
       const next = !v
@@ -91,6 +97,8 @@ export function useSunVisualization(options: {
       return next
     })
   }, [shadeKey])
+
+  const scalePxPerM = mapScalePxPerM(canvasData)
 
   // Derive shadow casters and garden geometry from canvas_data
   const baseShadowCasters = useMemo(() => {
@@ -101,8 +109,8 @@ export function useSunVisualization(options: {
   // Soft casters for tall plants, only when the toggle is on (view-time only).
   const plantShadowCasters = useMemo(() => {
     if (!estimatePlantShade || !plants || plants.length === 0 || !canvasData) return []
-    return derivePlantShadowCasters(plants, { scalePxPerM: canvasData.scale_px_per_m })
-  }, [estimatePlantShade, plants, canvasData])
+    return derivePlantShadowCasters(plants, { scalePxPerM })
+  }, [estimatePlantShade, plants, canvasData, scalePxPerM])
 
   const shadowCasters = useMemo(
     () => (plantShadowCasters.length ? [...baseShadowCasters, ...plantShadowCasters] : baseShadowCasters),
@@ -131,9 +139,9 @@ export function useSunVisualization(options: {
 
   const engine = useMemo(
     () => lat != null && lon != null
-      ? createLightEngine({ lat, lon, bearing, shadowCasters, gardenBounds, gardenPerimeter })
+      ? createLightEngine({ lat, lon, bearing, shadowCasters, gardenBounds, gardenPerimeter, scalePxPerM })
       : null,
-    [lat, lon, bearing, shadowCasters, gardenBounds, gardenPerimeter]
+    [lat, lon, bearing, shadowCasters, gardenBounds, gardenPerimeter, scalePxPerM]
   )
 
   const sunAvailable = isOutdoor && lat != null && lon != null
@@ -170,7 +178,7 @@ export function useSunVisualization(options: {
 
   const { cells, isCalculating } = useSunHeatmap(selectedMonth, isHeatmapActive, engine)
 
-  const gardenObstructions = useMemo(() => shadowCastersToObstructions(shadowCasters), [shadowCasters])
+  const gardenObstructions = useMemo(() => shadowCastersToObstructions(shadowCasters, scalePxPerM / 100), [shadowCasters, scalePxPerM])
 
   const setViewMode = useCallback((mode: SunViewMode) => {
     setViewModeRaw(mode)

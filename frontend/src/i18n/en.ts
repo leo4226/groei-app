@@ -972,6 +972,8 @@ export const en: Translations = {
 
   // ── Spot Inspector sheet ─────────────────────────────────
   spotInspector: {
+    sunNow: (hours, suitable) => `${hours}h of sun now · ${suitable} suitable`,
+    failed: 'Could not load the plants for this spot.',
     title: 'Spot inspection',
     loading: 'Loading...',
     suitable: 'Suitable',
@@ -1780,6 +1782,12 @@ export const en: Translations = {
 
   // ── Map page (garden/indoor view) ────────────────────────
   mapPage: {
+    plantInZone: (zone) => `Plant in ${zone}`,
+    zoomIn: 'Zoom in',
+    zoomOut: 'Zoom out',
+    zoomReset: 'Reset zoom',
+    notSaved: 'Not saved. Check your connection and try again.',
+    loadFailed: 'The map could not be loaded. Check your connection.',
     notFound: 'Map not found',
     mapSettings: 'Map settings',
     labelShow: 'Show labels',
@@ -1982,6 +1990,11 @@ export const en: Translations = {
 
   // ── Add Object sheet ─────────────────────────────────────
   addObject: {
+    materials: { terracotta: 'Terracotta', plastic: 'Plastic', wood: 'Wood', corten: 'Corten steel', stone: 'Stone' },
+    kinds: {
+      pot: 'Pot', planter: 'Planter', raised_bed: 'Raised bed', furniture: 'Garden object',
+      stepping_stone: 'Stepping stone', bench: 'Bench', table: 'Table', chair: 'Chair', rain_barrel: 'Rain barrel',
+    },
     title: 'Add object',
     containers: 'Containers',
     hardscape: 'Hardscape & Utility',

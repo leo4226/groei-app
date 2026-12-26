@@ -1,9 +1,9 @@
 import { useState, useCallback, useMemo, useEffect, useRef, lazy, Suspense } from 'react'
+import { createPortal } from 'react-dom'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import type { MapPlant, MapObject, CanvasData, GroundZone, WeatherWarningGroupOut } from '../types'
 import MapView from '../components/map/MapView'
 import type { LabelMode } from '../components/map/PlantsLayer'
-import Glyph from '../components/ui/Glyph'
 import MapTopBar from '../components/map/MapTopBar'
 import MapActionCluster from '../components/map/MapActionCluster'
 import MapBottomSheet, { type SheetMode } from '../components/map/MapBottomSheet'
@@ -31,8 +31,6 @@ import { useUndoableRemove } from '../hooks/useUndoableRemove'
 import { useFloreren } from '../store/useFloreren'
 import { useCapabilities } from '../hooks/useCapabilities'
 import ReadOnlyBanner from '../components/ui/ReadOnlyBanner'
-import { CONTAINER_PRESETS } from '../hooks/useEditorState'
-import type { ObjectPreset } from '../hooks/useEditorState'
 import * as clientApis from '../api/client'
 import type { PageContext } from '../api/chat'
 import { useT } from '../context/LanguageContext'
@@ -40,6 +38,7 @@ import { CANVAS_TOP_CLASS, CHROME_TOP_CLASS, CHROME_TOP_ROW2_CLASS, CHROME_LEFT_
 import { bucketFor } from '../utils/lightQuality'
 import { localIsoDate } from '../utils/dateFormat'
 import { isInsideZone } from '../utils/svgCoords'
+import { findMapPlant } from '../utils/mapPlants'
 import UnplacedPlantsTray from '../components/map/UnplacedPlantsTray'
 import { selectUnplacedPlants, viewboxCenter } from '../components/map/unplacedPlants'
 const GameSetupSheet = lazy(() => import('../components/game/GameSetupSheet'))
@@ -128,10 +127,31 @@ export default function MapPage() {
     return 'hydrated' as const
   }, [objects, plants])
 
+  // Any change on the map that was not saved says so; before, it only reached
+  // the console and the map looked as if it had worked.
+  const [notSaved, setNotSaved] = useState(false)
+  const showNotSaved = useCallback(() => setNotSaved(true), [])
+  useEffect(() => {
+    if (!notSaved) return
+    const timer = setTimeout(() => setNotSaved(false), 6000)
+    return () => clearTimeout(timer)
+  }, [notSaved])
+  const attempt = useCallback(async (change: () => Promise<unknown>): Promise<boolean> => {
+    setNotSaved(false)
+    try {
+      await change()
+      return true
+    } catch (error) {
+      console.error('Change on the map was not saved:', error)
+      setNotSaved(true)
+      return false
+    }
+  }, [])
+
   const handlePlaceUnplaced = useCallback(async (plantId: number) => {
     if (!map) return
     const pos = viewboxCenter(map.viewbox)
-    try {
+    await attempt(async () => {
       await clientApis.plants.setPosition(plantId, {
         map_id: map.id,
         map_x: pos.x,
@@ -139,13 +159,21 @@ export default function MapPage() {
         ground_zone_id: null,
       })
       await Promise.all([refreshMapData(), loadPlantsStore()])
-    } catch (e) {
-      console.error('Failed to place plant on map', e)
-    }
-  }, [map, refreshMapData, loadPlantsStore])
+    })
+  }, [map, refreshMapData, loadPlantsStore, attempt])
 
-  const [selectedPlant, setSelectedPlant] = useState<MapPlant | null>(null)
-  const [selectedObject, setSelectedObject] = useState<MapObject | null>(null)
+  // What was tapped is only remembered; what the sheets show is looked up in
+  // the map as last loaded, so they follow every change and close when it goes.
+  const [tappedPlant, setSelectedPlant] = useState<MapPlant | null>(null)
+  const [tappedObject, setSelectedObject] = useState<MapObject | null>(null)
+  const selectedPlant = useMemo(
+    () => (tappedPlant ? findMapPlant(plants, objects, tappedPlant.id) : null),
+    [tappedPlant, plants, objects],
+  )
+  const selectedObject = useMemo(
+    () => (tappedObject ? objects.find((object) => object.id === tappedObject.id) ?? null : null),
+    [tappedObject, objects],
+  )
   const [selectedFixedPlant, setSelectedFixedPlant] = useState<FixedPlant | null>(null)
   // Label display mode (#454): 'off' (names only on tap), 'smart' (NEW DEFAULT —
   // #451 priority + #453 zoom gate reveal meaningful names, more as you zoom),
@@ -166,7 +194,6 @@ export default function MapPage() {
   const [highlightedWeatherWarningId, setHighlightedWeatherWarningId] = useState<string | null>(null)
   const [biodiversityModalOpen, setBiodiversityModalOpen] = useState(false)
   const [showGameSetup, setShowGameSetup] = useState(false)
-  const [showPotPicker, setShowPotPicker] = useState(false)
   const [moveMode, setMoveMode] = useState(false)
   const [targetedMove, setTargetedMove] = useState<{ plantId: number; relockAfterMove: boolean } | null>(null)
   const moveModeActive = moveMode || targetedMove !== null
@@ -196,75 +223,46 @@ export default function MapPage() {
 
   const handlePlacementTap = useCallback(async (x: number, y: number) => {
     if (!placingPlant || !map) return
-    try {
+    // Stay in placing mode when it fails, so the next tap tries again.
+    const saved = await attempt(async () => {
       await clientApis.plants.addPlacement(placingPlant.id, { map_id: map.id, map_x: x, map_y: y })
       await refreshMapData()
-    } catch (e) {
-      console.error('Failed to add placement', e)
-    } finally {
-      setPlacingPlant(null)
-    }
-  }, [placingPlant, map, refreshMapData])
+    })
+    if (saved) setPlacingPlant(null)
+  }, [placingPlant, map, refreshMapData, attempt])
 
   const handleSecondaryMarkerTap = useCallback((plantId: number) => {
-    const plant = plants.find((p) => p.id === plantId)
+    const plant = findMapPlant(plants, objects, plantId)
     if (plant) setSelectedPlant(plant)
     else navigate(`/plants/${plantId}`)
-  }, [plants, navigate])
+  }, [plants, objects, navigate])
 
   const handleDeletePlacement = useCallback(async (plantId: number, placementId: number) => {
-    try {
+    await attempt(async () => {
       await clientApis.plants.deletePlacement(plantId, placementId)
       await refreshMapData()
-    } catch (e) {
-      console.error('Failed to delete placement', e)
-    }
-  }, [refreshMapData])
+    })
+  }, [refreshMapData, attempt])
 
   const handleUpdatePlacementPhase = useCallback(async (plantId: number, placementId: number, phase: string) => {
-    try {
+    await attempt(async () => {
       await clientApis.plants.updatePlacement(plantId, placementId, { phase })
       await refreshMapData()
-    } catch (e) {
-      console.error('Failed to update placement', e)
-    }
-  }, [refreshMapData])
+    })
+  }, [refreshMapData, attempt])
 
   // Arriving from another garden's care list (focusPlantId in nav state):
   // auto-open that plant's sheet once this map's plants have loaded.
   useEffect(() => {
     const focusId = (location.state as { focusPlantId?: number } | null)?.focusPlantId
-    if (!focusId || plants.length === 0) return
-    const plant = plants.find((p) => p.id === focusId)
+    if (!focusId) return
+    const plant = findMapPlant(plants, objects, focusId)
     if (plant) {
       setSelectedObject(null)
       setSelectedPlant(plant)
       navigate(location.pathname, { replace: true, state: null })
     }
-  }, [location.state, plants, navigate, location.pathname])
-
-  async function handleCreateContainer(preset: ObjectPreset) {
-    if (!map) return
-    setShowPotPicker(false)
-    const parts = map.viewbox.trim().split(/\s+/).map(Number)
-    const cx = parts.length === 4 ? parts[0] + parts[2] / 2 : 200
-    const cy = parts.length === 4 ? parts[1] + parts[3] / 2 : 200
-    await clientApis.objects.create({
-      name: preset.label,
-      object_type: preset.object_type,
-      shape: preset.shape,
-      category: preset.category,
-      material: preset.material,
-      color: preset.color,
-      map_id: map.id,
-      map_x: Math.round(cx),
-      map_y: Math.round(cy),
-      ...(preset.diameter_cm != null ? { diameter_cm: preset.diameter_cm } : {}),
-      ...(preset.width_cm != null ? { width_cm: preset.width_cm } : {}),
-      ...(preset.depth_cm != null ? { depth_cm: preset.depth_cm } : {}),
-    })
-    await refresh()
-  }
+  }, [location.state, plants, objects, navigate, location.pathname])
 
   const isOutdoor = !map || map.map_type !== 'indoor'
   const mapLat = map?.lat ?? undefined
@@ -411,7 +409,7 @@ export default function MapPage() {
       navigate(`/map/${targetMap.slug}`, { state: { focusPlantId: plantId } })
       return
     }
-    const plant = plants.find((p) => p.id === plantId)
+    const plant = findMapPlant(plants, objects, plantId)
     if (plant) handlePlantTap(plant)
     else navigate(`/plants/${plantId}`)
   }
@@ -441,7 +439,7 @@ export default function MapPage() {
     }
   }
 
-  const { remove: mapRemove, duplicate: mapDuplicate, refresh } = mapData
+  const { removePlant, duplicate: mapDuplicate, refresh, loadFailed } = mapData
   const { trigger: undoTrigger } = undo
 
   const endMoveMode = useCallback(async () => {
@@ -449,13 +447,10 @@ export default function MapPage() {
     setMoveMode(false)
     setTargetedMove(null)
     if (move?.relockAfterMove) {
-      try {
-        await clientApis.plants.setLock(move.plantId, true)
-      } finally {
-        await refresh()
-      }
+      await attempt(() => clientApis.plants.setLock(move.plantId, true))
+      await refresh()
     }
-  }, [targetedMove, refresh])
+  }, [targetedMove, refresh, attempt])
 
   const handleToggleMoveMode = useCallback(() => {
     if (moveModeActive) {
@@ -472,11 +467,11 @@ export default function MapPage() {
     setMoveMode(false)
     const relockAfterMove = plant.is_locked
     if (relockAfterMove) {
-      await clientApis.plants.setLock(plant.id, false)
+      if (!await attempt(() => clientApis.plants.setLock(plant.id, false))) return
       await refresh()
     }
     setTargetedMove({ plantId: plant.id, relockAfterMove })
-  }, [refresh])
+  }, [refresh, attempt])
 
   const handlePlantMoveComplete = useCallback(async (plantId: number) => {
     if (targetedMove?.plantId !== plantId) return
@@ -484,10 +479,10 @@ export default function MapPage() {
     setTargetedMove(null)
     setMoveMode(false)
     if (move.relockAfterMove) {
-      await clientApis.plants.setLock(plantId, true)
+      await attempt(() => clientApis.plants.setLock(plantId, true))
     }
     await refresh()
-  }, [targetedMove, refresh])
+  }, [targetedMove, refresh, attempt])
 
   const handleCareAction = useCallback(async () => {
     await refresh()
@@ -538,23 +533,23 @@ export default function MapPage() {
   }, [refreshCareSurfaces, undoWateringRound])
 
   const handleFertilizeSave = useCallback(async () => {
-    await fertilize.save()
-    await refresh()
-  }, [fertilize, refresh])
+    if (await attempt(fertilize.save)) await refresh()
+  }, [fertilize, refresh, attempt])
 
   const handleFertilizeDelete = useCallback(async () => {
-    await fertilize.deleteLast()
-    await refresh()
-  }, [fertilize, refresh])
+    if (await attempt(fertilize.deleteLast)) await refresh()
+  }, [fertilize, refresh, attempt])
 
-  const handleRemoveItem = useCallback(async (type: 'plant' | 'object', id: number) => {
-    const info = await mapRemove(type, id)
-    if (info) undoTrigger(info)
-  }, [mapRemove, undoTrigger])
+  const handleRemovePlant = useCallback(async (plantId: number) => {
+    await attempt(async () => {
+      const info = await removePlant(plantId)
+      if (info) undoTrigger(info)
+    })
+  }, [removePlant, undoTrigger, attempt])
 
   const handleDuplicate = useCallback(async (plantId: number) => {
-    await mapDuplicate(plantId)
-  }, [mapDuplicate])
+    await attempt(() => mapDuplicate(plantId))
+  }, [mapDuplicate, attempt])
 
   if (loading && !map) {
     return (
@@ -568,7 +563,12 @@ export default function MapPage() {
   if (!map) {
     return (
       <div className="p-4 text-center text-text-muted">
-        <p>{t.mapSettings.notFound}</p>
+        <p role={loadFailed ? 'alert' : undefined}>{loadFailed ? t.mapPage.loadFailed : t.mapSettings.notFound}</p>
+        {loadFailed && (
+          <button type="button" onClick={() => void refresh()} className="mt-3 min-h-[44px] rounded-full bg-primary px-5 text-sm font-semibold text-white">
+            {t.common.retry}
+          </button>
+        )}
       </div>
     )
   }
@@ -586,7 +586,8 @@ export default function MapPage() {
           onMapTap={handleCloseSheet}
           onPositionUpdate={handlePositionUpdate}
           onOpenDetails={handleOpenDetails}
-          onRemoveItem={handleRemoveItem}
+          onRemoveItem={handleRemovePlant}
+          onSaveFailed={showNotSaved}
           onFixedPlantTap={setSelectedFixedPlant}
           moveMode={moveMode}
           movePlantId={targetedMove?.plantId ?? null}
@@ -817,9 +818,10 @@ export default function MapPage() {
           onClose={handleCloseSheet}
           onCareAction={handleCareAction}
           onAction={handleCareAction}
-          onMoveOnMap={handleMovePlantOnMap}
+          onMoveOnMap={selectedPlant.container_id == null ? handleMovePlantOnMap : undefined}
+          onSaveFailed={showNotSaved}
           onDuplicate={handleDuplicate}
-          onRemove={(id) => handleRemoveItem('plant', id)}
+          onRemove={handleRemovePlant}
           placements={secondaryMarkers.filter((m) => m.plant_id === selectedPlant.id)}
           onAddPlacement={() => handleAddPlacement(selectedPlant)}
           onDeletePlacement={(placementId) => handleDeletePlacement(selectedPlant.id, placementId)}
@@ -833,6 +835,7 @@ export default function MapPage() {
           mapPlants={plants}
           onClose={handleCloseSheet}
           onAction={handleObjectAction}
+          onSaveFailed={showNotSaved}
         />
       )}
 
@@ -841,50 +844,6 @@ export default function MapPage() {
           plant={selectedFixedPlant}
           onClose={() => setSelectedFixedPlant(null)}
         />
-      )}
-
-      {showPotPicker && (
-        <div
-          className="fixed inset-0 z-50 flex items-end"
-          onClick={() => setShowPotPicker(false)}
-        >
-          <div
-            className="w-full bg-bg rounded-t-2xl border-t border-border p-4 pb-8"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-base font-bold text-text">{t.mapPage.addPot}</h2>
-              <button
-                onClick={() => setShowPotPicker(false)}
-                className="w-8 h-8 flex items-center justify-center rounded-full text-text-muted hover:bg-surface"
-              >
-                <Glyph name="x" size={16} />
-              </button>
-            </div>
-            <div className="flex flex-col gap-2">
-              {CONTAINER_PRESETS.map((preset) => (
-                <button
-                  key={preset.label}
-                  onClick={() => handleCreateContainer(preset)}
-                  className="flex items-center gap-3 p-3 rounded-xl border border-border hover:bg-surface text-left transition-colors"
-                >
-                  <span
-                    className="w-8 h-8 rounded-full shrink-0"
-                    style={{ backgroundColor: preset.color ?? '#888' }}
-                  />
-                  <div>
-                    <div className="text-sm font-semibold text-text">{preset.label}</div>
-                    <div className="text-xs text-text-muted">
-                      {preset.shape === 'circle'
-                        ? `⌀ ${preset.diameter_cm} cm`
-                        : `${preset.width_cm} × ${preset.depth_cm ?? preset.width_cm} cm`}
-                    </div>
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
       )}
 
       {sun.showGrowHere && sun.tappedCell && (
@@ -922,15 +881,21 @@ export default function MapPage() {
       {undo.toast && (
         <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 bg-surface border border-border rounded-full px-4 py-2.5 flex items-center gap-3 animate-slide-up">
           <span className="text-sm text-text">{t.mapPage.deleted(undo.toast.label)}</span>
-          {undo.toast.canUndo && (
-            <button
-              onClick={undo.undo}
-              className="text-sm font-semibold text-primary hover:underline"
-            >
-              {t.mapPage.undo}
-            </button>
-          )}
+          <button
+            onClick={() => void attempt(undo.undo)}
+            className="text-sm font-semibold text-primary hover:underline"
+          >
+            {t.mapPage.undo}
+          </button>
         </div>
+      )}
+
+      {/* In the body, like the sheets, so an open sheet doesn't cover it. */}
+      {notSaved && createPortal(
+        <div role="alert" className={`fixed left-1/2 -translate-x-1/2 z-[70] w-max max-w-[calc(100vw-2rem)] rounded-2xl border border-overdue/40 bg-surface px-4 py-3 text-sm text-text shadow-lg ${CHROME_TOP_CLASS}`}>
+          {t.mapPage.notSaved}
+        </div>,
+        document.body,
       )}
     </div>
   )
