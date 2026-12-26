@@ -65,3 +65,15 @@ it('goes on with later saves when one never gets an answer', async () => {
   expect(api.update).toHaveBeenLastCalledWith(7, { rotation: 20 })
   expect(onFailed).toHaveBeenCalledOnce()
 })
+
+it('does not finish an old save over a newer one once the old one was too slow', async () => {
+  let answer = () => {}
+  api.setPosition.mockReturnValueOnce(new Promise<void>((resolve) => { answer = resolve }))
+  api.update.mockResolvedValue(undefined)
+  act(() => edits.change(7, { map_x: 1, map_y: 1, rotation: 10 }))
+  await act(async () => { edits.flush(); await vi.advanceTimersByTimeAsync(20_000) })
+  act(() => edits.change(7, { rotation: 20 }))
+  await act(async () => { edits.flush(); await vi.advanceTimersByTimeAsync(0) })
+  await act(async () => { answer(); await vi.advanceTimersByTimeAsync(0) })
+  expect(api.update.mock.calls).toEqual([[7, { rotation: 20 }]])
+})

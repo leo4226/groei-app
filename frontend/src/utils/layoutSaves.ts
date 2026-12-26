@@ -15,16 +15,22 @@ const unsaved = new Map<number, CanvasData>()
 /** A save without an answer by then counts as failed, so the ones behind it go on. */
 const MAX_SAVE_MS = 20_000
 
-function withLimit<T>(work: Promise<T>): Promise<T> {
+function withLimit<T>(save: (late: AbortSignal) => Promise<T>): Promise<T> {
+  const late = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   const limit = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('Layout save got no answer')), MAX_SAVE_MS)
+    timer = setTimeout(() => {
+      late.abort()
+      reject(new Error('Layout save got no answer'))
+    }, MAX_SAVE_MS)
   })
-  return Promise.race([work, limit]).finally(() => clearTimeout(timer))
+  return Promise.race([save(late.signal), limit]).finally(() => clearTimeout(timer))
 }
 
-export function queueLayoutSave<T>(save: () => Promise<T>): Promise<T> {
-  const result = queue.then(() => withLimit(save()))
+/** A save made of several requests must stop once `late` is aborted: newer
+ *  saves have started by then, and its next request would undo them. */
+export function queueLayoutSave<T>(save: (late: AbortSignal) => Promise<T>): Promise<T> {
+  const result = queue.then(() => withLimit(save))
   queue = result.catch(() => undefined)
   return result
 }

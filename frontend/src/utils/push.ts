@@ -14,17 +14,59 @@ export function pushSupported(): boolean {
   return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
 }
 
-/** Whether *this* device/browser currently holds a push subscription.
- *  Subscriptions are per-device, so the Settings toggle reflects this rather
- *  than the account-wide pref (which can be true on another device). */
-export async function isPushSubscribedHere(): Promise<boolean> {
-  if (!pushSupported()) return false
+/** `serviceWorker.ready` never settles when no worker could be registered,
+ *  which left the toggle busy for good. */
+const READY_TIMEOUT_MS = 10_000
+
+function readyRegistration(): Promise<ServiceWorkerRegistration> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('service-worker-missing')), READY_TIMEOUT_MS)
+    navigator.serviceWorker.ready
+      .then(resolve, reject)
+      .finally(() => clearTimeout(timer))
+  })
+}
+
+async function currentSubscription(): Promise<PushSubscription | null> {
+  if (!pushSupported()) return null
   try {
-    const registration = await navigator.serviceWorker.ready
-    return (await registration.pushManager.getSubscription()) != null
+    const registration = await navigator.serviceWorker.getRegistration()
+    return (await registration?.pushManager.getSubscription()) ?? null
   } catch {
-    return false
+    return null
   }
+}
+
+/** Whether the signed-in account gets pushes on *this* device.
+ *  The browser's own subscription is not enough: it outlives a session, so it
+ *  can belong to whoever was signed in here before. */
+export async function isPushSubscribedHere(): Promise<boolean> {
+  const subscription = await currentSubscription()
+  if (!subscription) return false
+  try {
+    return (await notifications.pushStatus(subscription.endpoint)).registered
+  } catch {
+    return true
+  }
+}
+
+/** Signing out: this device must stop showing the account's care reminders.
+ *  Never throws and never holds the sign-out up for long. `serverToo` is false
+ *  when the session is already gone: the server then drops the row by itself, once
+ *  the push service answers that the subscription is gone. */
+export async function releasePush(serverToo = true): Promise<void> {
+  const release = async () => {
+    const subscription = await currentSubscription()
+    if (!subscription) return
+    await Promise.allSettled([
+      serverToo ? notifications.pushUnsubscribe(subscription.endpoint) : null,
+      subscription.unsubscribe(),
+    ])
+  }
+  await Promise.race([
+    release().catch(() => undefined),
+    new Promise((resolve) => setTimeout(resolve, 3000)),
+  ])
 }
 
 export type PushAvailabilityState =
@@ -66,7 +108,7 @@ export async function enablePush(): Promise<void> {
   if (permission !== 'granted') throw new Error('permission-denied')
 
   const { key } = await notifications.vapidKey()
-  const registration = await navigator.serviceWorker.ready
+  const registration = await readyRegistration()
   const subscription = await registration.pushManager.subscribe({
     userVisibleOnly: true,
     applicationServerKey: urlBase64ToUint8Array(key) as BufferSource,
@@ -80,8 +122,7 @@ export async function enablePush(): Promise<void> {
 
 /** Unsubscribe the browser and remove the subscription server-side. */
 export async function disablePush(): Promise<void> {
-  const registration = await navigator.serviceWorker.ready
-  const subscription = await registration.pushManager.getSubscription()
+  const subscription = await currentSubscription()
   if (subscription) {
     await notifications.pushUnsubscribe(subscription.endpoint)
     await subscription.unsubscribe()

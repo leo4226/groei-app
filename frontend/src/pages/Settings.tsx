@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router-dom'
 import { useFloreren } from '../store/useFloreren'
 import { useT } from '../context/LanguageContext'
 import {
-  calendarSubscription, careRhythm, household, icons, integrations, outlookCalendar,
+  calendarSubscription, careRhythm, household, icons, integrations,
+  notifications, outlookCalendar,
   type HouseholdMember, type NotificationPrefs,
 } from '../api/client'
 import type { IconSyncResult } from '../types'
@@ -24,6 +25,7 @@ import CareRhythmSettings from './settings/CareRhythmSettings'
 import CalendarSubscriptionSettings from './settings/CalendarSubscriptionSettings'
 import IntegrationTokensSettings from './settings/IntegrationTokensSettings'
 import { CARE_RHYTHM_CHANGED_EVENT } from '../utils/careRhythmEvents'
+import { isPushSubscribedHere, releasePush } from '../utils/push'
 import { userFacingError } from '../utils/userFacingError'
 
 // Must match the boot script in index.html, which applies the theme before
@@ -137,6 +139,14 @@ export default function Settings() {
     })
   }, [])
 
+  // The other two groups only fetched once opened, so closed they said
+  // nothing about who is in the household or whether reminders are on.
+  useEffect(() => {
+    household.members().then(setMembers).catch(() => undefined)
+    notifications.getPrefs().then(setPrefs).catch(() => undefined)
+    void isPushSubscribedHere().then(setPushOnHere)
+  }, [])
+
   useEffect(() => {
     void loadPlanning()
     window.addEventListener(CARE_RHYTHM_CHANGED_EVENT, loadPlanning)
@@ -165,6 +175,14 @@ export default function Settings() {
   function setTheme(next: Theme) {
     setThemeState(next)
     localStorage.setItem(THEME_KEY, next)
+  }
+
+  async function handleLogout() {
+    setConfirmLogout(false)
+    // While the session still works, or this device keeps showing reminders.
+    await releasePush()
+    clearToken()
+    navigate('/login')
   }
 
   async function handleSyncIcons() {
@@ -294,7 +312,7 @@ export default function Settings() {
           summary={notificationsSummary}
         >
           <NotificationsPanel
-            onPrefsChange={(p, push) => { setPrefs(p); setPushOnHere(push) }}
+            onPrefsChange={(p, push) => { if (p) { setPrefs(p); setPushOnHere(push) } }}
           />
         </SettingsGroup>
 
@@ -432,7 +450,7 @@ export default function Settings() {
           confirmLabel={t.settings.logout}
           cancelLabel={t.settings.cancel}
           destructive
-          onConfirm={() => { clearToken(); navigate('/login') }}
+          onConfirm={() => void handleLogout()}
           onCancel={() => setConfirmLogout(false)}
         />
       )}

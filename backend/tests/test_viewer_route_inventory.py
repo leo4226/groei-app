@@ -162,6 +162,7 @@ POLICY_ENTRIES = (
         ("DELETE", "/api/calendar/outlook"),
         ("DELETE", "/api/push/subscription"),
         ("POST", "/api/push/subscription"),
+        ("POST", "/api/push/subscription/status"),
         ("POST", "/api/push/test"),
         ("PUT", "/api/settings/notifications"),
         ("PATCH", "/api/users/{user_id}/language"),

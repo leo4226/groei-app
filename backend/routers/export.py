@@ -85,7 +85,10 @@ async def export_household_data(
                ps.climate_zone AS species_climate_zone,
                ps.care_thresholds AS species_care_thresholds,
                ps.water_interval_days AS species_water_interval_days,
-               p.care_thresholds, p.care_profile, p.household_id
+               p.care_thresholds, p.care_profile, p.household_id,
+               p.quantity, p.measured_sun_hours, p.form_type, p.pot_material,
+               p.pot_diameter_cm, p.pot_height_cm, p.has_drainage, p.substrate,
+               p.acquired_from, p.mulch
         FROM plants p
         LEFT JOIN locations l ON p.location_id = l.id AND l.household_id = p.household_id
         LEFT JOIN maps m ON p.map_id = m.id AND m.household_id = p.household_id
@@ -156,7 +159,7 @@ async def export_household_data(
             """
             SELECT id, name, slug, svg_file, viewbox, scale_info, sort_order,
                    created_at, map_type, lat, lon, bearing, thumbnail_file,
-                   household_id
+                   household_id, canvas_data
             FROM maps
             WHERE household_id = ?
             ORDER BY sort_order ASC, id ASC
@@ -190,6 +193,42 @@ async def export_household_data(
             (household_id,),
         ),
         "plants": plants,
+        "plant_placements": await _fetch_rows(
+            db,
+            """
+            SELECT pl.id, pl.plant_id, p.name AS plant_name, pl.map_id,
+                   pl.map_x, pl.map_y, pl.ground_zone_id, pl.phase, pl.created_at
+            FROM plant_placements pl
+            JOIN plants p ON pl.plant_id = p.id
+            WHERE p.household_id = ?
+            ORDER BY pl.id ASC
+            """,
+            (household_id,),
+        ),
+        # Finds carry the place they were made, so only the caller's own.
+        "discoveries": await _fetch_rows(
+            db,
+            """
+            SELECT id, species_id, common_name, latin_name, thumbnail_url, notes,
+                   location_lat, location_lon, place_name, country_code, discovered_at
+            FROM plant_discoveries
+            WHERE account_id = ? AND household_id = ?
+            ORDER BY discovered_at DESC, id DESC
+            """,
+            (account["account_id"], household_id),
+        ),
+        "weed_sightings": await _fetch_rows(
+            db,
+            """
+            SELECT ws.id, ws.weed_id, ws.map_id, ws.map_x, ws.map_y, ws.notes,
+                   ws.photo_url, ws.sighted_at
+            FROM weed_sightings ws
+            JOIN maps m ON ws.map_id = m.id
+            WHERE m.household_id = ?
+            ORDER BY ws.sighted_at DESC, ws.id DESC
+            """,
+            (household_id,),
+        ),
         "care_schedules": care_schedules,
         "care_log": await _care_log_rows(db, household_id),
         "garden_water_log": await _fetch_rows(

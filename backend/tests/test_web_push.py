@@ -872,3 +872,50 @@ async def test_a_failed_push_to_one_member_is_retried_for_that_member_only(
     await client.post("/api/internal/send-digests", headers=cron_secret)
     # Leon already has it; only Lisbeth's missed push is tried again.
     assert attempts == ["https://fcm.googleapis.com/fcm/send/lisbeth"]
+
+
+@pytest.mark.asyncio
+async def test_subscription_status_is_about_the_callers_account(client, seeded_db, auth_header):
+    """Someone else was signed in on this device before: the browser still has
+    a subscription, but it is not this account's."""
+    theirs = "https://fcm.googleapis.com/fcm/send/theirs"
+    mine = "https://fcm.googleapis.com/fcm/send/mine"
+    for account_id, endpoint in ((99, theirs), (1, mine)):
+        await seeded_db.execute(
+            "INSERT INTO push_subscriptions (account_id, endpoint, p256dh, auth) VALUES (?, ?, 'k', 'a')",
+            (account_id, endpoint),
+        )
+    await seeded_db.commit()
+
+    async def status(endpoint):
+        res = await client.post(
+            "/api/push/subscription/status", headers=auth_header, json={"endpoint": endpoint},
+        )
+        assert res.status_code == 200, res.text
+        return res.json()["registered"]
+
+    assert await status(mine) is True
+    assert await status(theirs) is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("language, text", [("en", "work on this device"), ("nl", "werken op dit apparaat")])
+async def test_test_push_speaks_the_accounts_language(
+    client, seeded_db, auth_header, monkeypatch, language, text,
+):
+    import routers.notifications as router_module
+
+    sent = []
+    monkeypatch.setattr(router_module, "send_push", lambda sub, payload: sent.append(payload) or "ok")
+    monkeypatch.setenv("VAPID_PRIVATE_KEY", "test")
+    await seeded_db.execute("UPDATE accounts SET language = ? WHERE id = 1", (language,))
+    await seeded_db.execute(
+        "INSERT INTO push_subscriptions (account_id, endpoint, p256dh, auth) "
+        "VALUES (1, 'https://fcm.googleapis.com/fcm/send/x', 'k', 'a')",
+    )
+    await seeded_db.commit()
+
+    res = await client.post("/api/push/test", headers=auth_header)
+
+    assert res.json()["result"] == "ok"
+    assert text in sent[0]["body"]

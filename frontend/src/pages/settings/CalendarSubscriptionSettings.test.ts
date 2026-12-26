@@ -134,7 +134,7 @@ describe('CalendarSubscriptionSettings', () => {
     expect(button(container, 'Create private subscription')).not.toBeNull()
   })
 
-  it('reveals a generated URL once and supports immediate revoke', async () => {
+  it('reveals a generated URL once and asks before revoking it', async () => {
     await act(async () => {
       root.render(createElement(LanguageProvider, null, createElement(CalendarSubscriptionSettings)))
       await flush()
@@ -184,6 +184,12 @@ describe('CalendarSubscriptionSettings', () => {
 
     await act(async () => {
       button(container, 'Revoke link').click()
+      await flush()
+    })
+    // A link can't be brought back, so a stray tap must not break every calendar.
+    expect(calendarSubscription.revoke).not.toHaveBeenCalled()
+    await act(async () => {
+      button(document.querySelector('[role="alertdialog"], [role="dialog"]') as HTMLElement, 'Revoke link').click()
       await flush()
     })
     expect(calendarSubscription.revoke).toHaveBeenCalledTimes(1)

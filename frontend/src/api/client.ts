@@ -1285,6 +1285,9 @@ export const notifications = {
     api<{ ok: boolean }>('POST', '/push/subscription', { body: sub }),
   pushUnsubscribe: (endpoint: string) =>
     api<{ ok: boolean }>('DELETE', '/push/subscription', { body: { endpoint } }),
+  /** Whether this browser's subscription belongs to the signed-in account. */
+  pushStatus: (endpoint: string) =>
+    api<{ registered: boolean }>('POST', '/push/subscription/status', { body: { endpoint } }),
   pushTest: () => api<PushTestResult>('POST', '/push/test'),
 }
 
