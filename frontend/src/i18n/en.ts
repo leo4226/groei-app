@@ -2170,12 +2170,31 @@ export const en: Translations = {
     askStekkie: 'Ask Stekkie',
     subtitle: (name: string) => `${name}'s personal plant helper`,
     disclaimer: 'Stekkie can make mistakes — check anything important.',
-    bubbles: [
-      'Want help picking a new plant? Ask me!',
-      'Curious about a plant\'s care needs?',
-      'Need tips on keeping your plants happy? I can help!',
-      'Having trouble with a plant? Ask Stekkie!',
-    ],
+    bubbles: {
+      map: [
+        'Need help with your map? Ask me!',
+        'Something unclear about your plants? Tap me.',
+        'Want to know more about a plant on your map?',
+      ],
+      plants: [
+        'Want help picking a new plant?',
+        'Curious what a plant needs?',
+        'Having trouble with a plant? Ask Stekkie!',
+      ],
+      calendar: [
+        'Want to know what\'s planned this week?',
+        'Ask me about care tips for this month!',
+        'Something unclear in the calendar? I\'ll explain.',
+      ],
+      settings: [
+        'Want to change something? I can explain what everything does.',
+        'Questions about your account or household? Ask away.',
+      ],
+      editor: [
+        'How does the editor work again? Ask me!',
+        'Moving walls? I\'ll explain everything about the editor.',
+      ],
+    },
     tips: {
       dashboard: 'An overview of all your gardens and what needs doing today.  👀',
       plants: 'All your plants in one list. Tap one for details and care.',
@@ -2191,6 +2210,7 @@ export const en: Translations = {
       send: 'Send',
       thinking: 'Stekkie is thinking…',
       error: 'Something went wrong. Try again.',
+      tooMany: 'You\'ve asked a lot of questions just now. Try again in a while.',
       unavailable: 'Chatbot is offline. Try again later.',
       empty: 'Ask a question about Floreren.',
       example: 'E.g. "How do I add a plant?"',
@@ -2206,7 +2226,9 @@ export const en: Translations = {
       header: 'Report a bug or idea',
       prompt: "What's up?",
       placeholder: 'E.g. "the water button does nothing" or "I\'d like a weekly calendar view"',
-      chatAttached: "I'll include our conversation as context.",
+      attachChat: 'Include our conversation. It will be public too.',
+      publicNote: 'Your report will be public on GitHub, without your name.',
+      publicChatNote: 'Our conversation is included.',
       next: 'Next',
       drafting: 'Stekkie is writing it up…',
       previewTitle: 'Does this look right?',

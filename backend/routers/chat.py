@@ -24,6 +24,8 @@ router = APIRouter()
 
 CHATBOT_URL = os.getenv("CHATBOT_URL", "https://chatbot.floreren.app/chat")
 CHATBOT_WORKER_TOKEN = os.getenv("CHATBOT_WORKER_TOKEN", "")
+# A long chat would otherwise send, and pay for, everything said before.
+MAX_HISTORY_MESSAGES = 20
 MAX_CONTEXT_PLANTS = int(os.getenv("STEKKIE_MAX_CONTEXT_PLANTS", "40"))
 
 
@@ -1212,7 +1214,7 @@ async def proxy_chat(req: ChatRequest, db=Depends(db_dep), account=Depends(requi
         async with httpx.AsyncClient(timeout=70.0) as client:
             bot_req = BotRequest(
                 message=req.message,
-                history=req.history,
+                history=req.history[-MAX_HISTORY_MESSAGES:],
                 plants_context=plants_ctx,
                 maps_context=maps_ctx,
                 biodiversity_context=bio_ctx,

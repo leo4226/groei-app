@@ -176,8 +176,10 @@ async def test_submit_includes_source_context_and_verbatim_report(
 
     assert resp.status_code == 200
     body = github_capture["json"]["body"]
-    assert "/map/tuin" in body
-    assert "account #1" in body
+    # The tracker is public: which screen, but not the map's name or who.
+    assert "/map/…" in body
+    assert "tuin" not in body
+    assert "- **Account:** #1\n" in body
     assert "Mozilla/5.0 (iPhone)" in body
     assert "390x844" in body
     # The composed summary, the user's own words, and the chat all survive.
@@ -390,3 +392,15 @@ async def test_filing_is_rate_limited_per_account(client, seeded_db, auth_header
 
     assert statuses[:5] == [200] * 5
     assert statuses[5] == 429
+
+
+@pytest.mark.parametrize(("page", "public"), [
+    ("/map/achter-de-kerkstraat", "/map/…"),
+    ("/maps/12/edit-layout", "/maps/…/edit-layout"),
+    ("/plants/42", "/plants/…"),
+    ("/plants/add", "/plants/add"),
+    ("/calendar", "/calendar"),
+    ("", ""),
+])
+def test_public_page_names_the_screen_only(page, public):
+    assert bug_report._public_page(page) == public

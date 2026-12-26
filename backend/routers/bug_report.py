@@ -1,4 +1,5 @@
 import os
+import re
 from datetime import datetime, timezone
 
 import httpx
@@ -6,9 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from auth import require_editor
-from database import db_dep
 from services.rate_limit import account_rate_limit, rate_limit
-from services.db_adapter import DbAdapter
 from services.feedback_composer import (
     VALID_COMPOSED_BY,
     VALID_DIFFICULTIES,
@@ -95,17 +94,15 @@ def _effective_report(req: FeedbackDraftRequest) -> str:
     return "\n\n".join(answers)
 
 
-async def _account_name(db: DbAdapter, account_id: int) -> str:
-    rows = await db.execute_fetchall(
-        "SELECT name FROM accounts WHERE id = ?", (account_id,)
-    )
-    return rows[0]["name"] if rows else "Unknown"
+def _public_page(page: str) -> str:
+    """The screen, without which map or plant: a map's address is its name."""
+    page = re.sub(r"^/(maps?|atlas|s)/[^/]+", r"/\1/…", page)
+    return re.sub(r"/\d+(?=/|$)", "/…", page)
 
 
 def _build_issue_body(
     draft: FeedbackDraft,
     *,
-    account_name: str,
     account_id: int,
     page: str,
     device: DeviceInfo,
@@ -125,8 +122,9 @@ def _build_issue_body(
         "## Source",
         "",
         "- **Reported by:** User via Stekkie",
-        f"- **Account:** {account_name} (account #{account_id})",
-        f"- **Page/context:** {page or 'Unknown'}",
+        # The tracker is public: the number is enough for the maintainer.
+        f"- **Account:** #{account_id}",
+        f"- **Page/context:** {_public_page(page) or 'Unknown'}",
         f"- **Reported at:** {date_str}",
         f"- **Issue text written by:** {'Stekkie (AI)' if draft.composed_by == 'llm' else 'reporter (AI unavailable)'}",
     ]
@@ -165,7 +163,7 @@ async def draft_bug_report(
 
     draft = await compose_draft(
         report,
-        page=req.page,
+        page=_public_page(req.page),
         conversation=[m.model_dump() for m in req.conversation],
     )
     return FeedbackDraftResponse(
@@ -190,7 +188,6 @@ async def draft_bug_report(
 async def submit_bug_report(
     req: BugReportRequest,
     account=Depends(require_editor),
-    db: DbAdapter = Depends(db_dep),
 ):
     """File a user's bug report or feature request as a GitHub issue."""
     if not GITHUB_TOKEN:
@@ -213,7 +210,7 @@ async def submit_bug_report(
     else:
         draft = await compose_draft(
             report,
-            page=req.page,
+            page=_public_page(req.page),
             conversation=[m.model_dump() for m in req.conversation],
         )
         # The user may still have overridden the kind in the preview.
@@ -223,7 +220,6 @@ async def submit_bug_report(
     transcript = format_transcript([m.model_dump() for m in req.conversation])
     body = _build_issue_body(
         draft,
-        account_name=await _account_name(db, account["account_id"]),
         account_id=account["account_id"],
         page=req.page,
         device=req.device,

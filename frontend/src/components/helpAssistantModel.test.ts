@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   getAssistantPanelConfig,
   canRequestDraft,
-  feedbackChatContext,
+  clampToWindow,
+  plainChat,
   careCompletionArgs,
   resolveNavigateHref,
 } from './helpAssistantModel'
@@ -50,7 +51,7 @@ describe('feedback flow model', () => {
   })
 
   it('carries the chat transcript along as report context', () => {
-    expect(feedbackChatContext([
+    expect(plainChat([
       { role: 'user', content: 'waarom is mijn kaart leeg?' },
       { role: 'assistant', content: 'Dat zou niet moeten gebeuren.' },
     ])).toEqual([
@@ -64,13 +65,13 @@ describe('feedback flow model', () => {
       { role: 'assistant' as const, content: 'Doe dit', action: { type: 'navigate' } },
       { role: 'user' as const, content: '   ' },
     ]
-    expect(feedbackChatContext(withAction as never)).toEqual([
+    expect(plainChat(withAction as never)).toEqual([
       { role: 'assistant', content: 'Doe dit' },
     ])
   })
 
   it('handles an empty chat', () => {
-    expect(feedbackChatContext([])).toEqual([])
+    expect(plainChat([])).toEqual([])
   })
 })
 
@@ -115,4 +116,19 @@ describe('careCompletionArgs (#410 action buttons)', () => {
       scheduleId: 456,
     })
   })
+})
+
+describe('clampToWindow', () => {
+  it('brings a button saved in landscape back on screen in portrait', () => {
+    expect(clampToWindow({ x: 780, y: 300 }, 44, { width: 390, height: 844 })).toEqual({ x: 338, y: 300 })
+    expect(clampToWindow({ x: -20, y: 900 }, 44, { width: 390, height: 844 })).toEqual({ x: 8, y: 792 })
+  })
+})
+
+it('leaves unanswered questions out of the conversation', () => {
+  expect(plainChat([
+    { role: 'user', content: 'a', failed: true },
+    { role: 'assistant', content: 'offline', failed: true },
+    { role: 'user', content: 'b' },
+  ])).toEqual([{ role: 'user', content: 'b' }])
 })
