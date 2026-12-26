@@ -5,6 +5,7 @@ import { findMapPlant } from '../utils/mapPlants'
 import { plantDisplayName } from '../utils/plantDisplayName'
 import { viewboxCenter } from '../components/map/unplacedPlants'
 import { useT } from '../context/LanguageContext'
+import { layoutSavesSettled } from '../utils/layoutSaves'
 import { readCache, writeCache } from '../store/deviceCache'
 
 export interface RestoreInfo {
@@ -84,6 +85,8 @@ export function useMapData(slug: string): UseMapDataReturn {
     const request = ++latestRequest.current
     setLoading(true)
     try {
+      // Coming from the layout editor, its last save may still be on its way.
+      await layoutSavesSettled()
       const [mapDetail, items, zones] = await Promise.all([
         maps.detail(slug),
         maps.items(slug),

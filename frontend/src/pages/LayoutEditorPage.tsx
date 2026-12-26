@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import * as client from '../api/client'
-import { useEditorState } from '../hooks/useEditorState'
-import type { CanvasData, EditorZone, MapInfo, MapObject, MapType } from '../types'
+import { useEditorState, type ObjectPreset } from '../hooks/useEditorState'
+import { useObjectEdits } from '../hooks/useObjectEdits'
+import { layoutSavesSettled, queueLayoutSave, saveLayout, saveLayoutOnLeave, takeUnsavedLayout } from '../utils/layoutSaves'
+import type { CanvasData, EditorZone, MapInfo, MapType } from '../types'
 import EditorCanvas from '../components/editor/EditorCanvas'
 import EditorToolbar from '../components/editor/EditorToolbar'
 import EditorLegendPanel from '../components/editor/EditorLegendPanel'
@@ -30,9 +32,22 @@ export default function LayoutEditorPage() {
   const { canEdit } = useCapabilities()
 
   const [map, setMap] = useState<MapInfo | null>(null)
-  const [mapObjects, setMapObjects] = useState<MapObject[]>([])
+  // Something other than the layout itself failed: an object, the background,
+  // or loading. The layout has its own dialog.
+  const [notice, setNotice] = useState<string | null>(null)
+  const showNotSaved = useCallback(() => setNotice(t.editor.notSaved), [t.editor.notSaved])
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(null), 6000)
+    return () => clearTimeout(timer)
+  }, [notice])
+  const {
+    objects: mapObjects, showSaved: showSavedObjects, change: changeObject, flush: flushObjects, remove: removeObject,
+  } = useObjectEdits(mapId, showNotSaved)
   const [selectedObjectId, setSelectedObjectId] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<'missing' | 'failed' | null>(null)
+  const [loadAttempt, setLoadAttempt] = useState(0)
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'unsaved'>('saved')
   /** Where the user was going when the save failed; they decide what happens. */
   const [failedExit, setFailedExit] = useState<string | null>(null)
@@ -74,10 +89,11 @@ export default function LayoutEditorPage() {
     // after the editor has real data.
     if (loadedMapIdRef.current === mapId) return
     let cancelled = false
-    Promise.all([
+    // Leaving and coming straight back: read the layout after its last save.
+    layoutSavesSettled().then(() => Promise.all([
       client.maps.byId(mapId),
       client.objects.list(),
-    ]).then(([m, objs]) => {
+    ])).then(([m, objs]) => {
         if (cancelled) return
         // Guard again inside .then() to handle the StrictMode double-mount race:
         // both effects start before the ref is written, but only the first to
@@ -85,7 +101,7 @@ export default function LayoutEditorPage() {
         if (loadedMapIdRef.current === mapId) return
         loadedMapIdRef.current = mapId
         setMap(m)
-        setMapObjects(objs.filter((o: MapObject) => o.map_id === mapId))
+        showSavedObjects(objs)
         const normaliseType = (raw: string | undefined | null): MapType =>
           (raw === 'indoor' || raw === 'house') ? 'indoor' : 'outdoor'
         if (m.canvas_data) {
@@ -107,16 +123,26 @@ export default function LayoutEditorPage() {
           // type has to be seeded from the record.
           editor.setMapTypeSilently(normaliseType(m.map_type))
         }
+        const unsaved = takeUnsavedLayout(mapId)
+        if (unsaved) {
+          editor.loadCanvasData(unsaved)
+          editor.markDirty()
+        }
+      })
+      .catch((error) => {
+        if (cancelled) return
+        console.error('Editor could not load the map:', error)
+        setLoadError((error as { status?: number } | null)?.status === 404 ? 'missing' : 'failed')
       })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [mapId])
+  }, [mapId, loadAttempt])
 
   // First open of an empty map: outdoor maps get the starter wizard (#646),
   // indoor maps keep the original auto-tour. Fires once per map.
   const autoIntroRef = useRef<number | null>(null)
   useEffect(() => {
-    if (loading || !mapId || unreadable) return
+    if (loading || !mapId || !map || unreadable) return
     if (autoIntroRef.current === mapId) return
     if (editor.zones.length > 0 || hasTourBeenSeen(mapId)) {
       autoIntroRef.current = mapId
@@ -128,7 +154,7 @@ export default function LayoutEditorPage() {
     // now open the wizard; it asks two questions for a floor plan and four
     // for a garden, and "Draw my own" still lands on the tour.
     setShowWizard(true)
-  }, [loading, mapId, editor.mapType, unreadable])
+  }, [loading, mapId, map, editor.mapType, unreadable])
 
   // Wizard finished: seed the chosen template + persist the bearing, or fall
   // back to the freehand + tour flow when the user picks "Draw my own".
@@ -189,39 +215,6 @@ export default function LayoutEditorPage() {
     }
   }, [mapId, editor.loadCanvasData, editor.markDirty, editor.mapType, tour])
 
-  const handleObjectMove = useCallback(async (objectId: number, x: number, y: number) => {
-    setMapObjects((prev) => prev.map((o) => o.id === objectId ? { ...o, map_x: x, map_y: y } : o))
-    try {
-      await client.objects.setPosition(objectId, { map_x: Math.round(x * 10) / 10, map_y: Math.round(y * 10) / 10 })
-    } catch {
-      const objs = await client.objects.list()
-      setMapObjects(objs.filter((o: MapObject) => o.map_id === mapId))
-    }
-  }, [mapId])
-
-  const handleObjectRotate = useCallback(async (objectId: number, rotation: number) => {
-    setMapObjects((prev) => prev.map((o) => o.id === objectId ? { ...o, rotation } : o))
-    try {
-      await client.objects.update(objectId, { rotation })
-    } catch {
-      const objs = await client.objects.list()
-      setMapObjects(objs.filter((o: MapObject) => o.map_id === mapId))
-    }
-  }, [mapId])
-
-  const handleObjectResize = useCallback(async (
-    objectId: number,
-    dims: { width_cm?: number; depth_cm?: number; diameter_cm?: number },
-  ) => {
-    setMapObjects((prev) => prev.map((o) => o.id === objectId ? { ...o, ...dims } : o))
-    try {
-      await client.objects.update(objectId, dims)
-    } catch {
-      const objs = await client.objects.list()
-      setMapObjects(objs.filter((o: MapObject) => o.map_id === mapId))
-    }
-  }, [mapId])
-
   // ── Trace-over background (#647) ──────────────────────────────────────────
   const handleAddUnderlayFile = useCallback(async (file: File) => {
     if (!mapId || underlayBusy) return
@@ -250,12 +243,13 @@ export default function LayoutEditorPage() {
         opacity: 0.5,
         locked: false,
       })
-    } catch {
-      // Upload failed — leave the editor as-is; the user can retry.
+    } catch (error) {
+      console.error('Background upload failed:', error)
+      showNotSaved()
     } finally {
       setUnderlayBusy(false)
     }
-  }, [mapId, underlayBusy, editor.setUnderlay])
+  }, [mapId, underlayBusy, editor.setUnderlay, showNotSaved])
 
   // Calibration: interpret the underlay's current pixel width as `metres` of
   // real distance, and set the map scale accordingly so traced zones are sized.
@@ -265,6 +259,14 @@ export default function LayoutEditorPage() {
   }, [editor.underlay, editor.setScalePxPerM])
 
   const isSavingRef = useRef(false)
+  const openRef = useRef(true)
+  /** A second tap before the first object is stored would place two. */
+  const placingRef = useRef(false)
+  // What is on screen now, for saves that happen outside a render.
+  const current = useRef({ isDirty: false, toCanvasData: editor.toCanvasData })
+  useEffect(() => {
+    current.current = { isDirty: editor.isDirty, toCanvasData: editor.toCanvasData }
+  }, [editor.isDirty, editor.toCanvasData])
 
   useEffect(() => {
     setSaveStatus(editor.isDirty ? 'unsaved' : 'saved')
@@ -276,14 +278,17 @@ export default function LayoutEditorPage() {
       // A second tap while saving must not leave before the outcome is known.
       if (isSavingRef.current) return
       if (!editor.isDirty || !mapId) {
+        flushObjects()
         navigate(url)
         return
       }
       isSavingRef.current = true
       setFailedExit(null)
       setSaveStatus('saving')
+      flushObjects()
       try {
-        await client.maps.update(mapId, { canvas_data: JSON.stringify(editor.toCanvasData()) })
+        await saveLayout(mapId, editor.toCanvasData())
+        current.current.isDirty = false   // leaving now must not save it again
         editor.markClean()
         setSaveStatus('saved')
       } catch (error) {
@@ -295,10 +300,44 @@ export default function LayoutEditorPage() {
       } finally {
         isSavingRef.current = false
       }
-      navigate(url)
+      // Gone already through the browser's back button: stay where they went.
+      if (openRef.current) navigate(url)
     },
-    [mapId, editor.isDirty, editor.markClean, editor.toCanvasData, navigate],
+    [mapId, editor.isDirty, editor.markClean, editor.toCanvasData, navigate, flushObjects],
   )
+
+  // The other ways out: the browser's back button or swipe, a link, and a phone
+  // that closes the app once it is in the background. Saving on every change
+  // instead would redraw the map's thumbnail on the server each time.
+  useEffect(() => {
+    if (!mapId) return
+    const onHidden = () => {
+      if (document.visibilityState !== 'hidden') return
+      flushObjects()
+      const { isDirty, toCanvasData } = current.current
+      if (!isDirty || isSavingRef.current) return
+      setSaveStatus('saving')
+      saveLayout(mapId, toCanvasData()).then(() => {
+        // Edited again in the meantime: that part is still unsaved.
+        if (current.current.toCanvasData === toCanvasData) editor.markClean()
+        else setSaveStatus('unsaved')
+      }, () => setSaveStatus('unsaved'))
+    }
+    document.addEventListener('visibilitychange', onHidden)
+    return () => document.removeEventListener('visibilitychange', onHidden)
+  }, [mapId, flushObjects, editor.markClean])
+
+  useEffect(() => {
+    openRef.current = true
+    return () => { openRef.current = false }
+  }, [])
+
+  useEffect(() => () => {
+    flushObjects()
+    // Read at the end on purpose: this is about what was on screen last.
+    const { isDirty, toCanvasData } = current.current
+    if (mapId && isDirty) saveLayoutOnLeave(mapId, toCanvasData())
+  }, [mapId, flushObjects])
 
   // Warn on tab close / refresh when unsaved
   useEffect(() => {
@@ -308,6 +347,41 @@ export default function LayoutEditorPage() {
     return () => window.removeEventListener('beforeunload', handler)
   }, [editor.isDirty])
 
+  const removeSelectedObject = useCallback((objectId: number) => {
+    removeObject(objectId).then(() => {
+      setSelectedObjectId(null)
+      editor.setTool('select')
+    }, showNotSaved)
+  }, [removeObject, editor.setTool, showNotSaved])
+
+  const handlePlaceObject = useCallback(async (preset: ObjectPreset, x: number, y: number) => {
+    if (!mapId || placingRef.current) return
+    placingRef.current = true
+    try {
+      await queueLayoutSave(() => client.objects.create({
+        name: t.addObject.presets[preset.label] ?? preset.label,
+        object_type: preset.object_type,
+        shape: preset.shape,
+        category: preset.category,
+        material: preset.material,
+        color: preset.color,
+        map_id: mapId,
+        map_x: Math.round(x),
+        map_y: Math.round(y),
+        ...(preset.diameter_cm != null ? { diameter_cm: preset.diameter_cm } : {}),
+        ...(preset.width_cm != null ? { width_cm: preset.width_cm } : {}),
+        ...(preset.depth_cm != null ? { depth_cm: preset.depth_cm } : {}),
+      }))
+      editor.setObjectPreset(null)
+      showSavedObjects(await client.objects.list())
+    } catch (error) {
+      console.error('Object was not placed:', error)
+      showNotSaved()
+    } finally {
+      placingRef.current = false
+    }
+  }, [mapId, t.addObject.presets, editor.setObjectPreset, showSavedObjects, showNotSaved])
+
   function handleDelete() {
     if (editor.selectedWallElementId) {
       editor.deleteWallElement(editor.selectedWallElementId)
@@ -316,11 +390,7 @@ export default function LayoutEditorPage() {
     } else if (editor.selectedShadowCasterId) {
       editor.deleteShadowCaster(editor.selectedShadowCasterId)
     } else if (selectedObjectId !== null) {
-      client.objects.archive(selectedObjectId).then(() => {
-        setMapObjects((prev) => prev.filter((o) => o.id !== selectedObjectId))
-        setSelectedObjectId(null)
-        editor.setTool('select')
-      }).catch(() => {})
+      removeSelectedObject(selectedObjectId)
     }
   }
 
@@ -328,7 +398,7 @@ export default function LayoutEditorPage() {
   function fenceTheGarden() {
     if (!gardenBounds) return
     if (editor.zones.some((z) => z.type === 'fence') &&
-        !window.confirm('Er staan al hekken. Toch een omheining rondom de tuin toevoegen?')) return
+        !window.confirm(t.editor.fenceExists)) return
     const { minX, minY, maxX, maxY } = gardenBounds
     const OFFSET = 3   // gap between the garden edge and the fence
     const THIN = 10    // fence footprint thickness (px)
@@ -370,17 +440,13 @@ export default function LayoutEditorPage() {
           editor.deleteShadowCaster(editor.selectedShadowCasterId)
         } else if (selectedObjectId !== null) {
           e.preventDefault()
-          client.objects.archive(selectedObjectId).then(() => {
-            setMapObjects((prev) => prev.filter((o) => o.id !== selectedObjectId))
-            setSelectedObjectId(null)
-            editor.setTool('select')
-          }).catch(() => {})
+          removeSelectedObject(selectedObjectId)
         }
       }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [editor.selectedZoneId, editor.selectedWallElementId, editor.selectedShadowCasterId, selectedObjectId, editor.deleteZone, editor.deleteWallElement, editor.deleteShadowCaster, editor.undo])
+  }, [editor.selectedZoneId, editor.selectedWallElementId, editor.selectedShadowCasterId, selectedObjectId, editor.deleteZone, editor.deleteWallElement, editor.deleteShadowCaster, editor.undo, removeSelectedObject])
 
   const selectedZone = editor.zones.find((z) => z.id === editor.selectedZoneId) ?? null
   const selectedWallElement = editor.wallElements.find((w) => w.id === editor.selectedWallElementId) ?? null
@@ -416,8 +482,8 @@ export default function LayoutEditorPage() {
   ) : selectedObject ? (
     <ObjectPropertiesPanel
       object={selectedObject}
-      onRotate={(rotation) => handleObjectRotate(selectedObject.id, rotation)}
-      onResize={(dims) => handleObjectResize(selectedObject.id, dims)}
+      onRotate={(rotation) => changeObject(selectedObject.id, { rotation })}
+      onResize={(dims) => changeObject(selectedObject.id, dims)}
       onDelete={handleDelete}
     />
   ) : null
@@ -468,6 +534,24 @@ export default function LayoutEditorPage() {
   }
 
   if (loading) return <div className="p-6 text-text-muted text-center">{t.editor.loading}</div>
+  if (loadError === 'failed') {
+    return (
+      <div className="flex min-h-dvh flex-col items-center justify-center gap-4 p-6 text-center">
+        <p role="alert" className="mx-auto max-w-sm text-sm leading-relaxed text-text">{t.mapPage.loadFailed}</p>
+        <div className="flex gap-3">
+          <button onClick={() => navigate('/maps')} className="rounded-full border border-border px-4 py-2 text-sm font-medium text-text">
+            {t.editor.toolbar.back}
+          </button>
+          <button
+            onClick={() => { setLoadError(null); setLoading(true); setLoadAttempt((n) => n + 1) }}
+            className="rounded-full bg-primary px-4 py-2 text-sm font-medium text-white"
+          >
+            {t.common.retry}
+          </button>
+        </div>
+      </div>
+    )
+  }
   if (!map) return <div className="p-6 text-overdue text-center">{t.editor.notFound}</div>
   if (unreadable) {
     return (
@@ -485,6 +569,11 @@ export default function LayoutEditorPage() {
 
   return (
     <div className="flex flex-col h-dvh relative">{/* full viewport — app chrome hidden on the editor route */}
+      {notice && (
+        <div role="alert" className={`fixed left-1/2 -translate-x-1/2 z-[70] w-max max-w-[calc(100vw-2rem)] rounded-2xl border border-overdue/40 bg-surface px-4 py-3 text-sm text-text shadow-lg ${CHROME_TOP_ROW3_CLASS}`}>
+          {notice}
+        </div>
+      )}
       {failedExit && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4">
           <div role="alertdialog" aria-modal="true" aria-labelledby="save-failed-title" className="w-full max-w-sm rounded-2xl border border-border bg-surface p-5 shadow-xl">
@@ -504,7 +593,7 @@ export default function LayoutEditorPage() {
               >
                 {t.editor.saveFailed.keepEditing}
               </button>
-              <button onClick={() => navigate(failedExit)} className="px-4 py-2 text-sm text-overdue">
+              <button onClick={() => { current.current.isDirty = false; navigate(failedExit) }} className="px-4 py-2 text-sm text-overdue">
                 {t.editor.saveFailed.leave}
               </button>
             </div>
@@ -782,37 +871,16 @@ export default function LayoutEditorPage() {
           onSelectWallElement={editor.selectWallElement}
           onPlaceWallElement={editor.addWallElement}
           selectedObjectId={selectedObjectId}
-          onMoveObject={handleObjectMove}
+          onMoveObject={(objectId, x, y) => changeObject(objectId, { map_x: x, map_y: y })}
+          onGestureStart={editor.beginGesture}
+          onGestureEnd={editor.endGesture}
           onSelectObject={(id) => {
             setSelectedObjectId(id)
             // Match the reducer's behaviour for zones: selecting is
             // manipulation intent, so surface the handles and the panel.
             if (id !== null) editor.setTool('select')
           }}
-          onObjectCreated={() => {
-            if (!mapId) return
-            client.objects.list().then((objs) => setMapObjects(objs.filter((o: MapObject) => o.map_id === mapId)))
-          }}
-          onPlaceObject={(preset, svgX, svgY) => {
-            if (!map) return
-            client.objects.create({
-              name: preset.label,
-              object_type: preset.object_type,
-              shape: preset.shape,
-              category: preset.category,
-              material: preset.material,
-              color: preset.color,
-              map_id: map.id,
-              map_x: Math.round(svgX),
-              map_y: Math.round(svgY),
-              ...(preset.diameter_cm != null ? { diameter_cm: preset.diameter_cm } : {}),
-              ...(preset.width_cm != null ? { width_cm: preset.width_cm } : {}),
-              ...(preset.depth_cm != null ? { depth_cm: preset.depth_cm } : {}),
-            }).then(() => {
-              client.objects.list().then((objs) => setMapObjects(objs.filter((o: MapObject) => o.map_id === map.id)))
-              editor.setObjectPreset(null)
-            })
-          }}
+          onPlaceObject={handlePlaceObject}
           shadowCasters={editor.shadowCasters}
           selectedShadowCasterId={editor.selectedShadowCasterId}
           onAddShadowCaster={editor.addShadowCaster}

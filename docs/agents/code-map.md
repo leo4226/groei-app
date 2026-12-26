@@ -24,7 +24,7 @@ page or router is missing here.
 | Add a plant | `AddPlant.tsx`; components in `add/` | `plants.py`, `species.py`, `locations.py` | `plant_suggestions.py` |
 | Identify a plant | `IdentifyPlant.tsx`, `DiscoveryCard.tsx`; components in `identify/` | `plant_id.py`, `weed_catalog.py`, `weed_sightings.py` | `bioclip_id.py`, `plant_id.py`, `user_refs.py` |
 | Photo round, field journal, care log | `PhotoRound.tsx`, `FieldJournalPage.tsx`, `LogboekPage.tsx` | `plant_photos.py`, `discoveries.py`, `care.py` | `photo_check.py` |
-| Layout editor, map settings | `LayoutEditorPage.tsx`, `MapSettingsPage.tsx`; components in `editor/`, `useEditorState.ts` | `maps.py`, `objects.py` | `svg_renderer.py`, `geocode.py` |
+| Layout editor, map settings | `LayoutEditorPage.tsx`, `MapSettingsPage.tsx`; components in `editor/`, `useEditorState.ts` (edits, undo), `useObjectEdits.ts` (pots and furniture), `utils/layoutSaves.ts` (save queue) | `maps.py`, `objects.py` | `svg_renderer.py`, `geocode.py` |
 | Stekkie (assistant) and bug report | `HelpAssistant.tsx` | `chat.py`, `bug_report.py` | `plant_reader.py`, `feedback_composer.py` |
 | Sign-in and public pages | `LoginPage.tsx`, `ResetPasswordPage.tsx`, `DemoGardenPage.tsx`, `OutlookConnectedPage.tsx` | `auth.py`, `share.py` | `rate_limit.py`, `email.py` |
 | Games and learning | `GameHostPage.tsx`, `GameJoinPage.tsx`, `GamePlayerPage.tsx`, `StudyPage.tsx` | `game.py`, `quiz.py`, `study.py` | `game_matching.py` |

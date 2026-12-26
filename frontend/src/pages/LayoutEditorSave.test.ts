@@ -78,3 +78,58 @@ it('leaves without saving only when asked to', async () => {
   await press('Leave without saving')
   expect(mocks.navigate).toHaveBeenCalledWith('/maps')
 })
+
+const zonesSent = (call: number) => JSON.parse(mocks.update.mock.calls[call][1].canvas_data).zones.length
+const reopen = async () => {
+  root = createRoot(container)
+  await act(async () => { root.render(createElement(LanguageProvider, null, createElement(LayoutEditorPage))) })
+}
+
+it('saves when left through the browser instead of its own buttons', async () => {
+  mocks.update.mockResolvedValue({})
+  await press('draw')
+  await act(async () => root.unmount())
+  expect(mocks.update).toHaveBeenCalledOnce()
+  expect(zonesSent(0)).toBe(1)
+  await reopen()
+})
+
+it('does not save twice, nor what was left on purpose', async () => {
+  mocks.update.mockResolvedValueOnce({}).mockRejectedValue(new Error('offline'))
+  await press('draw')
+  await press('Back')
+  await act(async () => root.unmount())
+  expect(mocks.update).toHaveBeenCalledOnce()
+
+  await reopen()
+  await press('draw')
+  await press('Back')
+  await press('Leave without saving')
+  await act(async () => root.unmount())
+  expect(mocks.update).toHaveBeenCalledTimes(2)
+  await reopen()
+})
+
+it('keeps work that could not be saved on leaving, for when the editor opens again', async () => {
+  mocks.update.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({})
+  await press('draw')
+  await act(async () => root.unmount())
+  await reopen()
+  await press('Back')
+  expect(mocks.update).toHaveBeenCalledTimes(2)
+  expect(zonesSent(1)).toBe(1)
+})
+
+it('saves when the app goes to the background, and stays unsaved if edited meanwhile', async () => {
+  let finish = (_: unknown) => {}
+  mocks.update.mockReturnValueOnce(new Promise((resolve) => { finish = resolve })).mockResolvedValue({})
+  const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+  await press('draw')
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+  hidden.mockRestore()
+  expect(zonesSent(0)).toBe(1)
+  await press('draw')
+  await act(async () => finish({}))
+  await press('Back')
+  expect(zonesSent(1)).toBe(2)
+})

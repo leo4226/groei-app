@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import type { ZoneStyleType, MapUnderlay } from '../../types'
 import type { EditorTool, ObjectPreset } from '../../hooks/useEditorState'
-import { HARDSCAPE_PRESETS } from '../../hooks/useEditorState'
+import { CONTAINER_PRESETS, HARDSCAPE_PRESETS } from '../../hooks/useEditorState'
 import { zoneStyle, GARDEN_ZONE_TYPES, HOUSE_ZONE_TYPES } from './EditorDefs'
 import { useT } from '../../context/LanguageContext'
 import Glyph from '../ui/Glyph'
@@ -215,7 +215,7 @@ export default function EditorLegendPanel({
           <SectionHeader label={t.editor.legendObjects} open={open.objects} onToggle={() => toggle('objects')} />
           {open.objects && (
             <div className="flex flex-col gap-1 mt-2">
-              {HARDSCAPE_PRESETS.map((p) => {
+              {[...CONTAINER_PRESETS, ...HARDSCAPE_PRESETS].map((p) => {
                 const isActive = objectPreset?.label === p.label && activeTool === 'place_object'
                 return (
                   <button
@@ -233,7 +233,7 @@ export default function EditorLegendPanel({
                     />
                     <div className="min-w-0">
                       <div className="text-xs font-semibold text-text leading-tight">
-                        {p.label}
+                        {t.addObject.presets[p.label] ?? p.label}
                       </div>
                       <div className="text-[10px] text-text-muted leading-tight mt-0.5">
                         {p.category === 'container' ? t.editor.legendLabels.container : p.category === 'hardscape' ? t.editor.legendLabels.hardscape : t.editor.legendLabels.utility}
