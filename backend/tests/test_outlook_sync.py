@@ -33,6 +33,8 @@ class FakeOutlook:
         self.lose_answers = 0      # do the create, then drop the connection
         self.throttle = 0
         self.down = False
+        self.down_for = 0
+        self.reports_duplicates = True  # 409, or quietly answer with the old event
         self._next = 0
 
     def _id(self, kind):
@@ -53,6 +55,9 @@ class FakeOutlook:
         assert request.headers["authorization"] == "Bearer access"
         self.calls.append((request.method, url.path))
         if self.down:
+            return httpx.Response(503, json={"error": {"code": "down"}})
+        if self.down_for:
+            self.down_for -= 1
             return httpx.Response(503, json={"error": {"code": "down"}})
         if self.throttle:
             self.throttle -= 1
@@ -78,7 +83,10 @@ class FakeOutlook:
         if parts[0] == "calendars":
             if request.method == "GET":
                 return httpx.Response(200, json={"value": list(self.events.values())})
-            if any(e["transactionId"] == body["transactionId"] for e in self.events.values()):
+            twin = next((e for e in self.events.values() if e["transactionId"] == body["transactionId"]), None)
+            if twin and not self.reports_duplicates:
+                return httpx.Response(201, json=twin)
+            if twin:
                 return httpx.Response(409, json={"error": {"code": "ErrorDuplicateTransactionId"}})
             made = {**body, "id": self._id("ev"), "calendar": parts[1]}
             self.events[made["id"]] = made
@@ -239,6 +247,32 @@ async def test_a_create_cut_off_halfway_is_found_again(client, seeded_db, auth_h
     assert await outlook_sync.sync_account(1)
     assert outlook.events == {}
     assert await seeded_db.execute_fetchall("SELECT * FROM outlook_events") == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("says_so", [True, False])
+async def test_a_recovered_event_gets_the_current_text(client, seeded_db, auth_header, outlook, says_so):
+    """Names were hidden between the lost answer and the retry."""
+    outlook.reports_duplicates = says_so
+    await _connect(client, auth_header)
+    await seeded_db.execute("UPDATE outlook_events SET event_id = NULL, content_hash = ''")
+    await client.patch(URL, headers=auth_header, json={**CONFIG, "privacy": True})
+    assert await outlook_sync.sync_account(1)
+    assert len(outlook.events) == 5
+    assert not any("Fern" in json.dumps(event) for event in outlook.events.values())
+
+
+@pytest.mark.asyncio
+async def test_reconnecting_during_a_hiccup_keeps_the_calendar(client, auth_header, outlook):
+    await _connect(client, auth_header)
+    asked = await _start(client, auth_header)
+    outlook.down_for = outlook_graph.MAX_ATTEMPTS  # only the calendar lookup fails
+    resp = await client.post(f"{URL}/connect", headers=auth_header, json={"code": "c", "state": asked["state"]})
+    assert resp.status_code == 502
+    assert len(outlook.calendars) == 1 and len(outlook.events) == 5
+
+    await _connect(client, auth_header)
+    assert len(outlook.calendars) == 1 and len(outlook.events) == 5
 
 
 @pytest.mark.asyncio

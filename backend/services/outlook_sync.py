@@ -34,6 +34,7 @@ from services.outlook_graph import (
     GraphClient,
     OutlookError,
     OutlookNotFound,
+    OutlookRefused,
     OutlookSignInExpired,
 )
 
@@ -206,6 +207,8 @@ class _Change:
     content_hash: str
     event_id: str | None = None
     transaction_id: str = ""
+    # Sent before without an answer: Outlook may hold it with older text.
+    resumed: bool = False
 
 
 def event_body(text: EventText) -> dict:
@@ -242,6 +245,7 @@ def plan_changes(wanted: list[EventText], sent: list[dict]) -> list[_Change]:
             changes.append(_Change(
                 "create", text.uid, text.day, body, content_hash,
                 transaction_id=row["transaction_id"] if row else str(uuid.uuid4()),
+                resumed=row is not None,
             ))
         elif row["content_hash"] != content_hash:
             changes.append(_Change(
@@ -315,6 +319,8 @@ async def _send(client: GraphClient, account_id: int, calendar_id: str, changes:
             )
         except OutlookNotFound as exc:
             raise _CalendarRemoved from exc
+        if change.resumed:
+            await client.update_event(change.event_id, change.body)
 
     async def send(change: _Change) -> None:
         async with slots:
@@ -327,6 +333,7 @@ async def _send(client: GraphClient, account_id: int, calendar_id: str, changes:
                     # Removed by hand in Outlook, but the work has changed since.
                     # Same id on every try, so a lost answer cannot double it.
                     change.transaction_id = str(uuid.uuid5(uuid.NAMESPACE_URL, change.event_id))
+                    change.resumed = True
                     await create(change)
             else:
                 if change.event_id is None:
@@ -376,8 +383,10 @@ async def connect(account_id: int, household_id: int, tokens: dict, config_json:
                 try:
                     calendar = await client.get_calendar(rows[0]["calendar_id"])
                     kept = True
-                except OutlookError:
-                    pass  # another Outlook account, or the calendar is gone
+                except (OutlookNotFound, OutlookRefused, OutlookSignInExpired):
+                    pass  # the calendar is gone, or this is another Outlook account
+                # An outage says nothing about the calendar: let that fail, or
+                # we would leave a full one behind and make a second.
             if calendar is None:
                 calendar = await client.create_calendar(CALENDAR_NAME)
         address = (calendar.get("owner") or {}).get("address")
